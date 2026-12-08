@@ -233,6 +233,8 @@ function factory () return function ()
 
     if erasure_choice == "add_to" then
 
+      print("HERE! 3")
+
       for region in sel.regions:regionlist ():iter () do
 
         local transients = region:transients() -- List of detected transient posisions (in samplepos_t).
@@ -356,12 +358,40 @@ function factory () return function ()
         LuaDialog.ButtonType.Close
       ):run()
 
+    elseif trans_mark_counter == 0 and erasure_choice == "preserve" then
+
+      if region_counter > 1 then 
+
+        LuaDialog.Message(
+          "No transients needed!",
+          string.format(
+            "No new transient markers were added to the selected regions\n" ..
+            "because they all already have markers that you wished to preserve."
+          ),
+          LuaDialog.MessageType.Info,
+          LuaDialog.ButtonType.Close
+        ):run()
+
+      else -- Should be a single region selected...
+
+        LuaDialog.Message(
+          "No transients needed!",
+          string.format(
+            "No new transient markers were added to the selected region\n" ..
+            "because it already has one or more markers that you wished to preserve."
+          ),
+          LuaDialog.MessageType.Info,
+          LuaDialog.ButtonType.Close
+        ):run()
+
+      end
+
     else
 
       LuaDialog.Message(
         "No transients detected!",
         string.format(
-          "0 transient markers were added to the selected region(s)\n" ..
+          "No transient markers were added to the selected region(s)\n" ..
           "because no obvious, percussive transients were detected."
         ),
         LuaDialog.MessageType.Info,
@@ -426,7 +456,7 @@ function factory () return function ()
 
     if trans_exist then
 
-      local clear_all_dialog = LuaDialog.Dialog("Confirm Selections...", {
+      local clear_all_dialog = LuaDialog.Dialog("Delete all existing transient markers?", {
         { type = "heading", title = "⚠ WARNING:"},
         { type = "label", title = "You are about to clear (i.e. erase) ALL transient" }, -- Spacer
         { type = "label", title = "markers present on the selected region(s)." },
@@ -450,10 +480,10 @@ function factory () return function ()
 
       end
       
-    else
+    else -- No transient markers were detected for the selected regions...
 
       LuaDialog.Message(
-        "No Existing Transient Markers!",
+        "No existing transient markers!",
         string.format(
           "There are currently no (visible) transient markers\n" ..
           "on the selected region(s), and therefore none to clear.\n\n" ..
