@@ -231,6 +231,13 @@ function factory () return function ()
     local trans_mark_counter = 0 -- Counter for keeping track of added transient markers.
     local region_counter = 0 -- Counter for number of selected regions processed.
 
+    -- Establish a length of time where if a detected trans. marker is this close to an existing one, we won't create one there:
+    local sample_rate = Session:nominal_sample_rate()
+    local ignore_thresh_ms = 50 -- The desired value in ms. ----------------------- Tweak as felt-necessary.
+    local ignore_thresh_samp = sample_rate * (ignore_thresh_ms / 1000) -- Convert to samples given the current project's SR.
+
+    local prev_trans_mark = 0 -- Used to compare a previous, successfully-created (i.e. "safe") transient marker to the current one in whichever loop...
+
     if erasure_choice == "add_to" or erasure_choice == "preserve" then
 
       print("HERE! 3")
@@ -264,41 +271,36 @@ function factory () return function ()
             --print(i, transient)
           --end
 
-          -- Establish a length of time where if a detected trans. marker is this close to an existing one, we won't create one there:
-          local sample_rate = Session:nominal_sample_rate()
-          local ignore_thresh_ms = 30 -- The desired value in ms. ----------------------- Tweak as felt-necessary.
-          local ignore_thresh_samp = sample_rate * (ignore_thresh_ms / 1000) -- Convert to samples given the current project's 'SR'.
-
-          local prev_trans_mark = 0 -- Used to compare a previous, successfully-created (i.e. "safe") transient marker to the current one in the loop...
-
           -- Subsequent loop to add *new* markers, and ONLY ones not 'too' close to the ones logged in user_transients:
           for proposed_transient in transients:iter() do
 
             -- These define the 'safe space' around the current, proposed/detected transient location:
             local prop_trans_space_before = proposed_transient - ignore_thresh_samp
             local prop_trans_space_after = proposed_transient + ignore_thresh_samp
+            -- And now one *after* the previous, successfully-added marker:
+            local prev_trans_mark_space_after = prev_trans_mark + ignore_thresh_samp
 
             local safe = true
 
             for _, exist_trans in ipairs(user_transients) do
 
-              if proposed_transient ~= exist_trans and proposed_transient ~= prev_trans_mark then -- Skip all identicals...
+              if proposed_transient ~= exist_trans then -- Skip all identicals...
 
-                if proposed_transient < exist_trans then -- prev_trans_mark irrelevant here, as the current proposed_transient should always be later...
+                if proposed_transient < exist_trans then
 
                   if prop_trans_space_after <= exist_trans then
                     safe = true
                   else
-                    safe =false
+                    safe = false
                     break -- Breaks out of the loop once a 'too-close' existing marker has been spotted.
                   end
 
-                elseif proposed_transient > exist_trans and proposed_transient > prev_trans_mark then
+                elseif proposed_transient > exist_trans then
 
-                  if prop_trans_space_before >= exist_trans and prop_trans_space_before >= prev_trans_mark then
+                  if prop_trans_space_before >= exist_trans then
                     safe = true
                   else
-                    safe =false
+                    safe = false
                     break -- Breaks out of the loop once a 'too-close' existing marker has been spotted.
                   end
 
@@ -306,9 +308,17 @@ function factory () return function ()
 
               else
                 safe =false
-                break -- Breaks out of the loop is SOMEHOW they're exactly equal (-very unlikely, but possible o___o).
+                break -- Breaks out of the loop if SOMEHOW they're exactly equal (-very unlikely, but possible o___o).
               end
               
+            end
+
+            if proposed_transient ~= prev_trans_mark then
+              if proposed_transient >= prev_trans_mark_space_after then -- New check to catch annoyingly-close, detected transients.
+                safe = true
+              else
+                safe = false
+              end
             end
 
             if safe then -- The detected transient location is not 'too' close to warrant ignoring it, thus...
@@ -336,10 +346,22 @@ function factory () return function ()
 
         local transients = region:transients() -- List of *detected* transient posisions (in samplepos_t).
 
-        for transient in transients:iter() do
+        for proposed_transient in transients:iter() do
 
-          region:add_transient(transient) -- Add a transient marker at each detected transient location.
-          trans_mark_counter = trans_mark_counter + 1 -- Add the created transient marker to the created markers counter.
+          local safe = true
+          local prev_trans_mark_space_after = prev_trans_mark + ignore_thresh_samp
+
+          if proposed_transient >= prev_trans_mark_space_after then -- New check to catch annoyingly-close, detected transients.
+            safe = true
+          else
+            safe = false
+          end
+
+          if safe then
+            region:add_transient(proposed_transient) -- Add a transient marker at each detected transient location.
+            trans_mark_counter = trans_mark_counter + 1 -- Add the created transient marker to the created markers counter.
+            prev_trans_mark = proposed_transient
+          end
 
         end
 
