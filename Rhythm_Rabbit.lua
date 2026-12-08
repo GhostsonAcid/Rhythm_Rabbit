@@ -189,7 +189,7 @@ function factory () return function ()
     -- this basic logic will do (as inspired by Robin's "_region_transients.lua" snippet):
     local sel = Editor:get_selection ()
 
-    local erasure_choice = ""
+    local erasure_choice = "irrelevant" -- Soon mutated to something other than "irrelevant" *if* at least one transient marker is seen.
 
     -- Step #1 is to deal with ALL current, *user-defined* transient markers, otherwise region:transients()
     -- will return *those* locations as well, and we'll end-up creating duplicate markers at those locations...
@@ -231,113 +231,119 @@ function factory () return function ()
     local trans_mark_counter = 0 -- Counter for keeping track of added transient markers.
     local region_counter = 0 -- Counter for number of selected regions processed.
 
-    if erasure_choice == "add_to" then
+    if erasure_choice == "add_to" or erasure_choice == "preserve" then
 
       print("HERE! 3")
 
       for region in sel.regions:regionlist ():iter () do
 
-        local transients = region:transients() -- List of detected transient posisions (in samplepos_t).
-        local user_transients = {} -- A table for storing *current, user-defined transient markers* for the given region.
-        local current_trans_mark = 0 -------------------------
+        if region:has_transients() and erasure_choice == "preserve" then
+          -- Do nothing (except count it below); -the user wants it entirely preserved!
+        else
 
-        -- Initial loop to find and log *current* transient markers for the given region:
-        for transient in transients:iter() do
+          local transients = region:transients() -- List of detected transient posisions (in samplepos_t).
+          local user_transients = {} -- A table for storing *current, user-defined transient markers* for the given region.
+          local current_trans_mark = 0 -------------------------
 
-           -- According to Robin's comments (and testing), user-defined transients *come first* when invoking
-           -- the "transients" method.  Therefore, just collect them until the one returned is *earlier* in time:
-          if transient >= current_trans_mark then
+          -- Initial loop to find and log *current* transient markers for the given region:
+          for transient in transients:iter() do
 
-            table.insert(user_transients, transient)
-            print(transient)
-            current_trans_mark = transient -- Update this for the next iteration...
-
-          else
-            print("HERE! 3")
-            break -- Breaks from further checking. ------------------------
-          end
-
-        end
-
-        --for i, transient in ipairs(user_transients) do ------------------------ Informative...
-          --print(i, transient)
-        --end
-
-        -- Establish a length of time where if a detected trans. marker is this close to an existing one, we won't create one there:
-        local sample_rate = Session:nominal_sample_rate()
-        local ignore_thresh_ms = 30 -- The desired value in ms. ----------------------- Tweak as felt-necessary.
-        local ignore_thresh_samp = sample_rate * (ignore_thresh_ms / 1000) -- Convert to samples given the current project's 'SR'.
-
-        -- Subsequent loop to add *new* markers, and ONLY ones not 'too' close to the ones logged in user_transients:
-        for proposed_transient in transients:iter() do
-
-          -- These define the 'safe space' around the current, proposed/detected transient location:
-          local prop_trans_space_before = proposed_transient - ignore_thresh_samp
-          local prop_trans_space_after = proposed_transient + ignore_thresh_samp
-
-          local safe = true
-
-          for _, exist_trans in ipairs(user_transients) do
-
-            if proposed_transient ~= exist_trans then -- Skip all identicals...
-
-              if proposed_transient < exist_trans then
-
-                if prop_trans_space_after <= exist_trans then
-                  safe = true
-                else
-                  safe =false
-                  break -- Breaks out of the loop once a 'too-close' existing marker has been spotted.
-                end
-
-              elseif proposed_transient > exist_trans then
-
-                if prop_trans_space_before >= exist_trans then
-                  safe = true
-                else
-                  safe =false
-                  break -- Breaks out of the loop once a 'too-close' existing marker has been spotted.
-
-                end
-
-              end
-
+            -- According to Robin's comments (and testing), user-defined transients *come first* when invoking
+            -- the "transients" method.  Therefore, just collect them until the one returned is *earlier* in time:
+            if transient >= current_trans_mark then
+              table.insert(user_transients, transient)
+              print(transient) ------------------------
+              current_trans_mark = transient -- Update this for the next iteration...
             else
-              safe =false
-              break -- Breaks out of the loop is SOMEHOW they're exactly equal (-very unlikely, but possible o___o).
+              break -- Breaks from further checking.
             end
-            
+
           end
 
-          if safe then -- The detected transient location is not 'too' close to warrant ignoring it, thus...
+          --for i, transient in ipairs(user_transients) do ------------------------ Informative...
+            --print(i, transient)
+          --end
 
-            region:add_transient(proposed_transient) -- Add a *user-defined transient marker* at each detected transient location.
-            trans_mark_counter = trans_mark_counter + 1 -- Add the created transient marker to the created markers counter.
+          -- Establish a length of time where if a detected trans. marker is this close to an existing one, we won't create one there:
+          local sample_rate = Session:nominal_sample_rate()
+          local ignore_thresh_ms = 30 -- The desired value in ms. ----------------------- Tweak as felt-necessary.
+          local ignore_thresh_samp = sample_rate * (ignore_thresh_ms / 1000) -- Convert to samples given the current project's 'SR'.
+
+          local prev_trans_mark = 0 -- Used to compare a previous, successfully-created (i.e. "safe") transient marker to the current one in the loop...
+
+          -- Subsequent loop to add *new* markers, and ONLY ones not 'too' close to the ones logged in user_transients:
+          for proposed_transient in transients:iter() do
+
+            -- These define the 'safe space' around the current, proposed/detected transient location:
+            local prop_trans_space_before = proposed_transient - ignore_thresh_samp
+            local prop_trans_space_after = proposed_transient + ignore_thresh_samp
+
+            local safe = true
+
+            for _, exist_trans in ipairs(user_transients) do
+
+              if proposed_transient ~= exist_trans and proposed_transient ~= prev_trans_mark then -- Skip all identicals...
+
+                if proposed_transient < exist_trans then -- prev_trans_mark irrelevant here, as the current proposed_transient should always be later...
+
+                  if prop_trans_space_after <= exist_trans then
+                    safe = true
+                  else
+                    safe =false
+                    break -- Breaks out of the loop once a 'too-close' existing marker has been spotted.
+                  end
+
+                elseif proposed_transient > exist_trans and proposed_transient > prev_trans_mark then
+
+                  if prop_trans_space_before >= exist_trans and prop_trans_space_before >= prev_trans_mark then
+                    safe = true
+                  else
+                    safe =false
+                    break -- Breaks out of the loop once a 'too-close' existing marker has been spotted.
+                  end
+
+                end
+
+              else
+                safe =false
+                break -- Breaks out of the loop is SOMEHOW they're exactly equal (-very unlikely, but possible o___o).
+              end
+              
+            end
+
+            if safe then -- The detected transient location is not 'too' close to warrant ignoring it, thus...
+
+              region:add_transient(proposed_transient) -- Add a *user-defined transient marker* at each detected transient location.
+              trans_mark_counter = trans_mark_counter + 1 -- Add the created transient marker to the created markers counter.
+
+              prev_trans_mark = proposed_transient
+
+            end
 
           end
 
         end
 
-        region_counter = region_counter + 1
+        region_counter = region_counter + 1 -- Count the region.
 
       end
 
-    elseif erasure_choice == "erase" then -- Being explicit.
+    elseif erasure_choice == "erase" or erasure_choice == "irrelevant" then -- Treat these as the same, because the outcome should be the same...
 
       for region in sel.regions:regionlist ():iter () do
 
         region:clear_transients() -- Doing this to *all* regions, even if some don't have them; should be harmless.
 
-        local transients = region:transients() -- List of detected transient posisions (in samplepos_t).
+        local transients = region:transients() -- List of *detected* transient posisions (in samplepos_t).
 
         for transient in transients:iter() do
 
-          region:add_transient(transient) -- Add a *user-defined transient marker* at each detected transient location.
+          region:add_transient(transient) -- Add a transient marker at each detected transient location.
           trans_mark_counter = trans_mark_counter + 1 -- Add the created transient marker to the created markers counter.
 
         end
 
-        region_counter = region_counter + 1
+        region_counter = region_counter + 1 -- Increase the region counter, once per region.
 
       end
 
