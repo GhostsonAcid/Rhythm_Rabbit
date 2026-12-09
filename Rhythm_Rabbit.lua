@@ -11,10 +11,22 @@ ardour {
 function factory () return function ()
 
   --------------------------------------------------------------------------------------
-  -------------- Step 0: Initial Check(s) and Establish Global Functions ---------------
+  -------------- Step 0: Initial Checks and Establish Global Functions ---------------
   --------------------------------------------------------------------------------------
 
   local sel = Editor:get_selection()
+  local region_list = sel and sel.regions and sel.regions:regionlist()
+
+  -- Check if anything is selected:
+  if not region_list or region_list:empty() then
+    LuaDialog.Message(
+      "Nothing selected!",
+      "Please select one or more audio regions before proceeding.",
+      LuaDialog.MessageType.Warning,
+      LuaDialog.ButtonType.Close
+    ):run()
+    return
+  end
 
   -- Alert the user if a selected region is not pure audio, thus midi:
   for r in sel.regions:regionlist():iter() do
