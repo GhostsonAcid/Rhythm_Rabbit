@@ -183,7 +183,6 @@ function factory () return function ()
 
     ---------------------- Need to wrap in a rev command!
 
-    print("HERE! 1")
     -- Ideally, all of this would instead include the logic and settings that the "Rhythm Ferret" uses.(!)
     -- However, for simplicity and lack of needing to submit a PR for TransientDetector bindings,
     -- this basic logic will do (as inspired by Robin's "_region_transients.lua" snippet):
@@ -191,18 +190,20 @@ function factory () return function ()
 
     local erasure_choice = "irrelevant" -- Soon mutated to something other than "irrelevant" *if* at least one transient marker is seen.
 
+    -- Establish a length of time where if a detected trans. marker is this close to an existing one, we won't create one there.
+    -- Will potentially mutate soon, and convert to samples later:
+    local ignore_thresh_ms = 50 -- Default.
+
     -- Step #1 is to deal with ALL current, *user-defined* transient markers, otherwise region:transients()
     -- will return *those* locations as well, and we'll end-up creating duplicate markers at those locations...
 
     -- We must first check for existing transient markers:
     for region in sel.regions:regionlist ():iter () do
 
-      print("HERE! 2")
-
       if region:has_transients() then -- Boolean; returns true if so...
 
         local erasure_dialog = LuaDialog.Dialog(
-          "Rhythm Rabbit (v1.0 Pre)",
+          "Existing transient(s) detected!",
           {
           { type = "heading", title = "One or more transient markers already exist on the selected region(s)!"},
           { type = "label", title = "Would you like to erase them and generate new ones entirely, or keep them?"},
@@ -214,33 +215,51 @@ function factory () return function ()
             ["Option 2 - Don't add ANY new markers to regions with existing markers"] = "preserve",
             ["Option 3 - Erase all existing transient markers and add new ones"] = "erase"
             }
-          }
+          },
+          { type = "label", title = ""}, -- Spacer. -----------------------
+          { type = "label", title = "Please choose a ms amount to prevent too-close transients from being added:"},
+          { type = "number", key = "ignore_thresh_ms", title = "Threshold in ms",  min = 0, max = 5000, step = 1, digits = 0, default = 50 }
           }
         )
 
         local erasure_result = erasure_dialog:run()
         if not erasure_result then return end
       
-        erasure_choice = tostring(erasure_result["erasure_options"])
+        erasure_choice = tostring(erasure_result["erasure_options"]) -- Establish the erasure option chosen.
+        ignore_thresh_ms = erasure_result["ignore_thresh_ms"] -- Set the chosen ms value.
+
         break -- Breaks out of this loop; no need to repeat this dialog if one selected region is seen with transient markers.
+
+      else -- User need to just select the 'proximity threshold' (or whatever the hell I should call it).
+
+        local thresh_dialog = LuaDialog.Dialog(
+          "Threshold Option",
+          {
+            { type = "label", title = "Please choose a ms amount to prevent too-close transients from being added:"},
+            { type = "number", key = "ignore_thresh_ms", title = "Threshold in ms",  min = 0, max = 5000, step = 1, digits = 0, default = 50 }
+          }
+        )
+
+        local thresh_dialog_result = thresh_dialog:run()
+        if not thresh_dialog_result then return end
+
+        ignore_thresh_ms = erasure_result["ignore_thresh_ms"]
 
       end
 
     end
 
-    local trans_mark_counter = 0 -- Counter for keeping track of added transient markers.
+    print("Final ms for ignore_thresh_ms: " .. ignore_thresh_ms)
+
+    local trans_mark_added_counter = 0 -- For keeping track of added markers.
+    local trans_mark_not_added_counter = 0 -- For keeping track of non-added markers (due to 'positional conflict').
     local region_counter = 0 -- Counter for number of selected regions processed.
 
-    -- Establish a length of time where if a detected trans. marker is this close to an existing one, we won't create one there:
+    -- Now convert the desired ignore_thresh_ms to samples:
     local sample_rate = Session:nominal_sample_rate()
-    local ignore_thresh_ms = 50 -- The desired value in ms. ----------------------- Tweak as felt-necessary.
     local ignore_thresh_samp = sample_rate * (ignore_thresh_ms / 1000) -- Convert to samples given the current project's SR.
 
-    local prev_trans_mark = 0 -- Used to compare a previous, successfully-created (i.e. "safe") transient marker to the current one in whichever loop...
-
     if erasure_choice == "add_to" or erasure_choice == "preserve" then
-
-      print("HERE! 3")
 
       for region in sel.regions:regionlist ():iter () do
 
@@ -248,43 +267,65 @@ function factory () return function ()
           -- Do nothing (except count it below); -the user wants it entirely preserved!
         else
 
+          --[[ And here is my 'clever'(?) but hacky way to differentiate between *user-defined transient markers*
+              and all the other Ardour-detected/defined ones...  According to Robin's comments (and testing),
+              user-defined transients *come first* when invoking the "transients" method.  But, they are also *unsorted*,
+              so using something like 'if current marker < previous marker then ignore the rest' is no longer viable...
+              So, just add a NEW marker, and have it be something extreme, in this case very, very late upon the region.
+              -Once we get to that marker, we can then disregard the further, non-user-defined entries, thus...]]
+
+          local position_samp = region:position():samples() -- The sample position for when the audio actually starts on the timeline.
+          local length_samp   = region:length():samples() -- How long the audio region is in samples.
+
+          local absolute_end_samp = position_samp + length_samp
+          local temp_trans_mark = absolute_end_samp - 3 -- Minus 3 samples, just to be safe.
+
+          region:add_transient(temp_trans_mark) -- Add a temporary transient marker at this absolute position (in samples).
+          print("Our temporary tranient marker temp_trans_mark: " .. temp_trans_mark) ------------------------ Convert to a 'debug print'.
+
           local transients = region:transients() -- List of detected transient posisions (in samplepos_t).
           local user_transients = {} -- A table for storing *current, user-defined transient markers* for the given region.
-          local current_trans_mark = 0 -------------------------
+          local ardour_transients = {}
 
-          -- Initial loop to find and log *current* transient markers for the given region:
+          local user_trans_logged = false
+
           for transient in transients:iter() do
 
-            -- According to Robin's comments (and testing), user-defined transients *come first* when invoking
-            -- the "transients" method.  Therefore, just collect them until the one returned is *earlier* in time:
-            if transient >= current_trans_mark then
-              table.insert(user_transients, transient)
-              print(transient) ------------------------
-              current_trans_mark = transient -- Update this for the next iteration...
-            else
-              break -- Breaks from further checking.
+            if not user_trans_logged then
+
+              if transient ~= temp_trans_mark then
+                table.insert(user_transients, transient)
+                print("User transient marker: " .. transient) ------------------------ Convert to a 'debug print'.
+              else
+                user_trans_logged = true -- And ignore our temp_trans_mark.
+                print("USER TRANSIENT MARKERS LOG COMPLETE; temp_trans_mark reached.") ------------------------ Convert to a 'debug print'.
+              end
+
+            else -- All *true* user-created markers logged... hopefully:
+
+              table.insert(ardour_transients, transient)
+              print("Ardour-detected transient marker: " .. transient) ------------------------ Convert to a 'debug print'.
+
             end
 
           end
 
-          --for i, transient in ipairs(user_transients) do ------------------------ Informative...
-            --print(i, transient)
-          --end
+          region:remove_transient(temp_trans_mark) -- Now remove ours.
 
-          -- Subsequent loop to add *new* markers, and ONLY ones not 'too' close to the ones logged in user_transients:
-          for proposed_transient in transients:iter() do
+          -- Subsequent loop to add *new* markers, and ONLY ones not 'too' close to any other ones logged:
+          for _, proposed_transient in ipairs(ardour_transients) do
 
             -- These define the 'safe space' around the current, proposed/detected transient location:
             local prop_trans_space_before = proposed_transient - ignore_thresh_samp
             local prop_trans_space_after = proposed_transient + ignore_thresh_samp
             -- And now one *after* the previous, successfully-added marker:
-            local prev_trans_mark_space_after = prev_trans_mark + ignore_thresh_samp
+            --local prev_trans_mark_space_after = prev_trans_mark + ignore_thresh_samp
 
-            local safe = true
+            local safe = false
 
             for _, exist_trans in ipairs(user_transients) do
 
-              if proposed_transient ~= exist_trans then -- Skip all identicals...
+              if   proposed_transient ~= exist_trans then -- Skip ALL identicals...
 
                 if proposed_transient < exist_trans then
 
@@ -292,6 +333,7 @@ function factory () return function ()
                     safe = true
                   else
                     safe = false
+                    print("Safe = false 1") ------------------------ Convert to a 'debug print'.
                     break -- Breaks out of the loop once a 'too-close' existing marker has been spotted.
                   end
 
@@ -301,6 +343,7 @@ function factory () return function ()
                     safe = true
                   else
                     safe = false
+                    print("Safe = false 2") ------------------------ Convert to a 'debug print'.
                     break -- Breaks out of the loop once a 'too-close' existing marker has been spotted.
                   end
 
@@ -308,25 +351,25 @@ function factory () return function ()
 
               else
                 safe =false
+                print("Safe = false 3") ------------------------ Convert to a 'debug print'.
                 break -- Breaks out of the loop if SOMEHOW they're exactly equal (-very unlikely, but possible o___o).
               end
               
             end
 
-            if proposed_transient ~= prev_trans_mark then
-              if proposed_transient >= prev_trans_mark_space_after then -- New check to catch annoyingly-close, detected transients.
-                safe = true
-              else
-                safe = false
-              end
-            end
+            print("FINAL SAFE IS?: " .. tostring(safe))
 
             if safe then -- The detected transient location is not 'too' close to warrant ignoring it, thus...
 
               region:add_transient(proposed_transient) -- Add a *user-defined transient marker* at each detected transient location.
-              trans_mark_counter = trans_mark_counter + 1 -- Add the created transient marker to the created markers counter.
+              -- IMPORTANT: Add the newly created marker into user_transients so that
+              -- further checks in the loop above avoid creating duplicate markers:
+              table.insert(user_transients, proposed_transient)
+              trans_mark_added_counter = trans_mark_added_counter + 1 -- Add the created transient marker to the created markers counter.
 
-              prev_trans_mark = proposed_transient
+            else
+
+              trans_mark_not_added_counter = trans_mark_not_added_counter + 1 -- Keep track of non-added ones due to 'positional conflict'.
 
             end
 
@@ -340,6 +383,8 @@ function factory () return function ()
 
     elseif erasure_choice == "erase" or erasure_choice == "irrelevant" then -- Treat these as the same, because the outcome should be the same...
 
+      local prev_trans_mark = 0 -- Used to compare a previous, successfully-created (i.e. "safe") transient marker to the current one in the loop...
+
       for region in sel.regions:regionlist ():iter () do
 
         region:clear_transients() -- Doing this to *all* regions, even if some don't have them; should be harmless.
@@ -348,7 +393,7 @@ function factory () return function ()
 
         for proposed_transient in transients:iter() do
 
-          local safe = true
+          local safe = false
           local prev_trans_mark_space_after = prev_trans_mark + ignore_thresh_samp
 
           if proposed_transient >= prev_trans_mark_space_after then -- New check to catch annoyingly-close, detected transients.
@@ -359,7 +404,7 @@ function factory () return function ()
 
           if safe then
             region:add_transient(proposed_transient) -- Add a transient marker at each detected transient location.
-            trans_mark_counter = trans_mark_counter + 1 -- Add the created transient marker to the created markers counter.
+            trans_mark_added_counter = trans_mark_added_counter + 1 -- Add the created transient marker to the created markers counter.
             prev_trans_mark = proposed_transient
           end
 
@@ -371,30 +416,35 @@ function factory () return function ()
 
     end
 
-    if trans_mark_counter ~= 0 then
+    -- Introduce conditional popups, as always... -__________________-
+    if trans_mark_added_counter ~= 0 then
 
       LuaDialog.Message(
         "Success!",
         string.format(
-          "%d transient marker(s) added to %d region(s)!\n\n" ..
+          "• %d new transient marker(s) added to %d region(s).\n" ..
+          "• %d positionally-conflicting transient markers avoided.\n\n" ..
           "It is recommended to now manually inspect and position\n" ..
-          "the markers more accurately and consistently before proceeding.",
-          trans_mark_counter,
-          region_counter
+          "the markers more accurately and consistently before\n" ..
+          "proceeding to any alignment step.",
+          trans_mark_added_counter,
+          region_counter,
+          trans_mark_not_added_counter
         ),
         LuaDialog.MessageType.Info,
         LuaDialog.ButtonType.Close
       ):run()
 
-    elseif trans_mark_counter == 0 and erasure_choice == "preserve" then
+    elseif trans_mark_added_counter == 0 and erasure_choice == "preserve" then
 
       if region_counter > 1 then 
 
         LuaDialog.Message(
           "No transients needed!",
           string.format(
-            "No new transient markers were added to the selected regions\n" ..
-            "because they all already have markers that you wished to preserve."
+            "No new transient markers were added to the\n" ..
+            "selected regions because they all already have\n" ..
+            "markers that you wished to preserve."
           ),
           LuaDialog.MessageType.Info,
           LuaDialog.ButtonType.Close
@@ -405,8 +455,9 @@ function factory () return function ()
         LuaDialog.Message(
           "No transients needed!",
           string.format(
-            "No new transient markers were added to the selected region\n" ..
-            "because it already has one or more markers that you wished to preserve."
+            "No new transient markers were added to the\n" ..
+            "selected region because it already has one or\n" ..
+            "more markers that you wished to preserve."
           ),
           LuaDialog.MessageType.Info,
           LuaDialog.ButtonType.Close
@@ -414,10 +465,27 @@ function factory () return function ()
 
       end
 
+    elseif trans_mark_not_added_counter ~= 0 then
+
+      LuaDialog.Message(
+        "No transients added!",
+        string.format(
+          "• %d positionally-conflicting transient markers avoided.\n" ..
+          "• Current 'too close' threshold in ms: %d\n\n" ..
+          "No transient markers were added to the selected region(s)\n" ..
+          "because only conflicting (i.e. too close) transients\n" ..
+          "would have been added.",
+          trans_mark_not_added_counter,
+          ignore_thresh_ms
+        ),
+        LuaDialog.MessageType.Info,
+        LuaDialog.ButtonType.Close
+      ):run()
+
     else
 
       LuaDialog.Message(
-        "No transients detected!",
+        "No transients needed!",
         string.format(
           "No transient markers were added to the selected region(s)\n" ..
           "because no obvious, percussive transients were detected."
