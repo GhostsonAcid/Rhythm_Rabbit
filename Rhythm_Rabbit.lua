@@ -712,7 +712,7 @@ function factory () return function ()
           "Region(s) locked in place!",
           {
           { type = "label", title = "One or more regions in your selection are in a locked state." },
-          { type = "label", title = "Would you like this script to unlock them so it can reposition them?" },
+          { type = "label", title = "Would you like to unlock them so they can be repositioned?" },
           { type = "dropdown",
             key = "lock_options",
             title = "Options",
@@ -737,7 +737,7 @@ function factory () return function ()
       -- Unlock locked regions:
       if lock_option == "unlock_lock" or lock_option == "unlock" then
         for _, region in ipairs(locked_regions) do
-          region:unlock()
+          region:set_locked(false)
         end
       end
 
@@ -763,7 +763,7 @@ function factory () return function ()
       -- Now re-lock the originally-locked ones, if desired by the user:
       if lock_option == "unlock_lock" then
         for _, region in ipairs(locked_regions) do
-          region:lock()
+          region:set_locked(true)
         end
       end
 
