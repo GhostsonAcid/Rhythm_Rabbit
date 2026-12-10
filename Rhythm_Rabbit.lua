@@ -589,12 +589,20 @@ function factory () return function ()
 
     local sel = Editor:get_selection()
     local trans_exist = false
+    local locked_regions = {}
 
+    -- Initial checks:
     for region in sel.regions:regionlist ():iter () do
-      if region:has_transients() then
-        trans_exist = true -- Only need one!
-        break -- Break out of the loop.
+
+      if region:locked() then
+        table.insert(locked_regions, region)
       end
+
+      if region:has_transients() then
+        trans_exist = true -- Only need one, but won't break loop now, for locked_regions...
+        --break -- Break out of the loop.
+      end
+
     end
 
     -- Introduce some counters:
@@ -638,11 +646,11 @@ function factory () return function ()
               if closest_dist == before_dist then
                 closest_dist = closest_dist * -1 -- Mutate to a *negative* value to imply that the nearest grid line is *ahead* of the transient (e.g. like a lagging snare).
                 if worst_case_trans_lag > closest_dist then
-                  worst_case_trans_lag = closest_dist -- Mutate worst_case_trans_lag to whatever 'worst' transient w/res to the grid_line.
+                  worst_case_trans_lag = closest_dist -- Mutate worst_case_trans_lag to whatever 'worst' transient w/res to the grid_line; -ALWAYS NEGATIVE!
                 end
               else -- Is the after_dist amount...
                 if worst_case_trans_ahead < closest_dist then
-                  worst_case_trans_ahead = closest_dist -- Mutate worst_case_trans_ahead similarly.
+                  worst_case_trans_ahead = closest_dist -- Mutate worst_case_trans_ahead similarly; -ALWAYS POSITIVE!
                 end
               end
 
@@ -655,6 +663,8 @@ function factory () return function ()
           end
 
         end
+
+
 
       end
 
@@ -675,12 +685,152 @@ function factory () return function ()
 
     end
 
+    -- IMPORTANT: establish our global (mis)alignment value:
     local global_misalignment = combined_discrepancies / total_trans
 
-    print("global_misalignment: " .. global_misalignment)
+    print("global_misalignment: " .. global_misalignment) --------------------- debug!
     print("combined_discrepancies: " .. combined_discrepancies)
     print("worst_case_trans_ahead: " .. worst_case_trans_ahead)
     print("worst_case_trans_lag: " .. worst_case_trans_lag)
+
+    if global_misalignment ~= 0 then -- Skip if they wouldn't move at all.
+
+      local lock_option = "irrelevant"
+
+      if some_region_locked then
+
+        local lock_dialog = LuaDialog.Dialog(
+          "Region(s) locked in place!",
+          {
+          { type = "label", title = "One or more regions in your selection are in a locked state." },
+          { type = "label", title = "Would you like this script to unlock them so it can move them?" },
+          { type = "dropdown",
+            key = "lock_options",
+            title = "Options",
+            values = {
+            ["Option 1 - Yes, unlock all locked regions, but lock them again when done"] = "unlock_lock",
+            ["Option 2 - Yes, unlock all regions and leave them unlocked"] = "unlock"
+            --["Option 3 - No, leave locked regions exactly where they are"] = "leave_locked"
+            }
+          },
+          { type = "label", title = "Press \"Close\" to abandon alignment and return to the main window." },
+          { type = "label", title = " " } -- Spacer ---------------------------
+          }
+        )
+  
+        local lock_result = lock_dialog:run()
+        if not lock_result then return end -- Close/stop if the user hits cancel!
+  
+        lock_option = tostring(lock_result["lock_options"])
+
+      end
+
+      -- Unlock locked regions:
+      if lock_option == "unlock_lock" or lock_option == "unlock" then
+        for _, region in ipairs(locked_regions) do
+          region:unlock()
+        end
+      end
+
+      local failed_region = false
+
+      -- Now change all of the selected regions' positions by the exact same amount:
+      for region in sel.regions:regionlist ():iter () do
+
+        local region_position = region:position():samples()
+        local new_region_position = region_position + global_misalignment -- May adjust the region_position *positively or negatively*.
+
+        region:set_position(Temporal.timepos_t(new_region_position)) -- Have to wrap in "Temporal.timepos_t"; doesn't take samples directly.
+
+        local new_position_confirm = region:position():samples()
+
+        if new_position_confirm ~= new_region_position then -- Check if repositioning of this region was successful...
+          failed_region = true
+          print("REGION REPOSITIONING FAILED!") --------------------- debug!
+        end
+
+      end
+
+      -- Now re-lock the originally-locked ones, if desired by the user:
+      if lock_option == "unlock_lock" then
+        for _, region in ipairs(locked_regions) do
+          region:lock()
+        end
+      end
+
+      -- Convert global_misalignment to ms for the popups:
+      local global_misalignment_ms = (global_misalignment / sample_rate) * 1000
+      local global_misalignment_ms_inv = global_misalignment_ms * -1
+      local global_misalignment_inv = global_misalignment * -1
+
+      local worst_case_trans_ahead_new = worst_case_trans_ahead + global_misalignment -- Should work? :? :P o_____o
+      local worst_case_trans_lag_new = worst_case_trans_lag + global_misalignment -- Should work? :? :P o_____o
+
+      local lag_ahead_text1 = "ahead by"
+      local lag_ahead_text2 = "pushed backward"
+
+      if global_misalignment < 0 then -- Conditional text.
+        lag_ahead_text1 = "lagging by"
+        lag_ahead_text2 = "brought forward"
+      end
+
+      if not failed_region then
+
+        LuaDialog.Message(
+          "Repositioning successful!",
+          string.format(
+            "• The average misalignment of transients to grid\n" ..
+            "lines was %s %.2f ms (%d sample(s)).\n" ..
+            "The selection has now been %s by\n" ..
+            "%.2f ms (%d sample(s)) to counteract this.\n\n" ..
+            "• Current worst-case ahead transient: %d\n" ..
+            "• Current worst-case lagging transient: %d",
+            lag_ahead_text1,
+            global_misalignment_ms,
+            global_misalignment,
+            lag_ahead_text2,
+            global_misalignment_ms_inv,
+            global_misalignment_inv,
+            worst_case_trans_ahead_new,
+            worst_case_trans_lag_new
+          ),
+          LuaDialog.MessageType.Info,
+          LuaDialog.ButtonType.Close
+        ):run()
+
+      else -- Repositioning failed; -SUPER unlikely...
+
+        LuaDialog.Message(
+          "Unable to move!",
+          string.format(
+            "This script was unable to reposition one or\n" ..
+            "more regions.  Please use Undo to undo the action?" ----------------------------------- Still need to wrap in reversible...
+          ),
+          LuaDialog.MessageType.Info,
+          LuaDialog.ButtonType.Close
+        ):run()
+
+      end
+
+    elseif global_misalignment == 0 then -- Being explicit, yet again...
+
+      LuaDialog.Message(
+        "No movement required!",
+        string.format(
+          "The selection is perfectly, globally aligned to the\n" ..
+          "current tempo-map/grid.  In other words, when compared\n" ..
+          "to the current grid lines, the overall, combined/average\n" ..
+          "deviation of all transients within the selection is\n" ..
+          "precisely 0 samples.\n\n" ..
+          "Press \"Close\" to return to the main window."
+        ),
+        LuaDialog.MessageType.Info,
+        LuaDialog.ButtonType.Close
+      ):run()
+
+      goto show_main_dialog -- Return to the main/initial window.
+
+    end
 
   end
 
