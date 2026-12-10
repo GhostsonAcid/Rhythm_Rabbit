@@ -42,6 +42,58 @@ function factory () return function ()
     end
   end
 
+  local function differentiate_transients (region)
+
+    --[[ And so here is my 'clever'(?) but hacky way to differentiate between *user-defined transient markers* and all the
+    other Ardour-detected/defined ones...  According to Robin's comments (and testing), user-defined transients are
+    returned *first* when invoking the transients() method.  But, they are also *unsorted*, so using something like
+    'if current marker < previous marker then ignore the rest' is no longer viable (and never really was fully reliable
+    anyway).  So, just add a NEW marker, and have it be something extreme, in this case very, very late upon the region.
+    -Once we get to that marker, we can then disregard the further, non-user-defined entries, thus:]]
+
+    local position_samp = region:position():samples() -- The sample position for when the audio actually starts on the timeline.
+    local length_samp   = region:length():samples() -- How long the audio region is in samples.
+
+    local absolute_end_samp = position_samp + length_samp
+    local temp_trans_mark = absolute_end_samp - 3 -- Minus 3 samples, just to be safe.
+
+    region:add_transient(temp_trans_mark) -- Add a temporary transient marker at this absolute position (in samples).
+    print("Our temporary transient marker temp_trans_mark: " .. temp_trans_mark) ------------------------ Convert to a 'debug print'.
+
+    local transients = region:transients() -- List of detected transient posisions (in samplepos_t).
+
+    -- Tables for storing *current, user-defined transient markers*, and Ardour-detected ones:
+    local user_transients = {}
+    local ardour_transients = {}
+
+    local user_trans_logged = false -- Flipped to true once all user_transients are logged.
+
+    for transient in transients:iter() do
+
+      if not user_trans_logged then
+
+        if transient ~= temp_trans_mark then
+          table.insert(user_transients, transient)
+          print("User transient marker: " .. transient) ------------------------ Convert to a 'debug print'.
+        else
+          user_trans_logged = true -- And ignore our temp_trans_mark.
+          print("USER TRANSIENT MARKERS LOG COMPLETE; temp_trans_mark reached.") ------------------------ Convert to a 'debug print'.
+        end
+
+      else -- All *true* user-created markers logged... hopefully:
+
+        table.insert(ardour_transients, transient)
+        print("Ardour-detected transient marker: " .. transient) ------------------------ Convert to a 'debug print'.
+
+      end
+
+    end
+
+    region:remove_transient(temp_trans_mark) -- Now remove our temp one...
+    return user_transients, ardour_transients -- And return the differentiated lists.
+
+  end
+
   ----------------------------------------------------------
   -------------- Step 1: Manifest Main Popup ---------------
   ----------------------------------------------------------
@@ -132,7 +184,8 @@ function factory () return function ()
   -- (I mean, if there's 'too' few differences, and the benefits won't be that obvious, then why do it?)
 
   -- 1. Transient markers are *persistent* here, and this is the most important difference.
-      -- This allows for further transient-to-grid alignment operations in the future, without re-determination of transients.
+      -- This allows for further transient-to-grid alignment operations in the future, *without re-determination of transients.*
+      -- Thus, if you've already manually, painstakingly edited the existing transients markers, they will remain.
       -- Ensures crossfades remain at whatever specified (or updated) 'distance' from given transients.
   -- 2. Transient markers do NOT necessarily imply region split locations.
       -- Again, this...
@@ -279,52 +332,7 @@ function factory () return function ()
           -- Do nothing (except count it below); -the user wants it entirely preserved!
         else
 
-          --[[ And here is my 'clever'(?) but hacky way to differentiate between *user-defined transient markers*
-              and all the other Ardour-detected/defined ones...  According to Robin's comments (and testing),
-              user-defined transients *come first* when invoking the "transients" method.  But, they are also *unsorted*,
-              so using something like 'if current marker < previous marker then ignore the rest' is no longer viable...
-              So, just add a NEW marker, and have it be something extreme, in this case very, very late upon the region.
-              -Once we get to that marker, we can then disregard the further, non-user-defined entries, thus...]]
-
-          local position_samp = region:position():samples() -- The sample position for when the audio actually starts on the timeline.
-          local length_samp   = region:length():samples() -- How long the audio region is in samples.
-
-          local absolute_end_samp = position_samp + length_samp
-          local temp_trans_mark = absolute_end_samp - 3 -- Minus 3 samples, just to be safe.
-
-          region:add_transient(temp_trans_mark) -- Add a temporary transient marker at this absolute position (in samples).
-          print("Our temporary tranient marker temp_trans_mark: " .. temp_trans_mark) ------------------------ Convert to a 'debug print'.
-
-          local transients = region:transients() -- List of detected transient posisions (in samplepos_t).
-
-          -- Tables for storing *current, user-defined transient markers*, and Ardour-detected ones:
-          local user_transients = {}
-          local ardour_transients = {}
-
-          local user_trans_logged = false -- Flipped to true once all user_transients are logged.
-
-          for transient in transients:iter() do
-
-            if not user_trans_logged then
-
-              if transient ~= temp_trans_mark then
-                table.insert(user_transients, transient)
-                print("User transient marker: " .. transient) ------------------------ Convert to a 'debug print'.
-              else
-                user_trans_logged = true -- And ignore our temp_trans_mark.
-                print("USER TRANSIENT MARKERS LOG COMPLETE; temp_trans_mark reached.") ------------------------ Convert to a 'debug print'.
-              end
-
-            else -- All *true* user-created markers logged... hopefully:
-
-              table.insert(ardour_transients, transient)
-              print("Ardour-detected transient marker: " .. transient) ------------------------ Convert to a 'debug print'.
-
-            end
-
-          end
-
-          region:remove_transient(temp_trans_mark) -- Now remove our temp one.
+          local user_transients, ardour_transients = differentiate_transients(region) -- Differentiates the transients (user (i.e. marks) vs detected ones) on this region.
 
           -- Subsequent loop to add *new* markers, and ONLY ones not 'too' close to any other ones logged:
           for _, proposed_transient in ipairs(ardour_transients) do
