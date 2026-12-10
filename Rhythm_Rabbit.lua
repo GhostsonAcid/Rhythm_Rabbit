@@ -11,10 +11,22 @@ ardour {
 function factory () return function ()
 
   --------------------------------------------------------------------------------------
-  -------------- Step 0: Initial Check(s) and Establish Global Functions ---------------
+  -------------- Step 0: Initial Checks and Establish Global Functions ---------------
   --------------------------------------------------------------------------------------
 
   local sel = Editor:get_selection()
+  local region_list = sel and sel.regions and sel.regions:regionlist()
+
+  -- Check if anything is selected:
+  if not region_list or region_list:empty() then
+    LuaDialog.Message(
+      "Nothing selected!",
+      "Please select one or more audio regions before proceeding.",
+      LuaDialog.MessageType.Warning,
+      LuaDialog.ButtonType.Close
+    ):run()
+    return
+  end
 
   -- Alert the user if a selected region is not pure audio, thus midi:
   for r in sel.regions:regionlist():iter() do
@@ -197,7 +209,7 @@ function factory () return function ()
     -- Step #1 is to deal with ALL current, *user-defined* transient markers, otherwise region:transients()
     -- will return *those* locations as well, and we'll end-up creating duplicate markers at those locations...
 
-    -- We must first check for existing transient markers:
+    -- We must first check for *existing transient MARKERS*:
     for region in sel.regions:regionlist ():iter () do
 
       if region:has_transients() then -- Boolean; returns true if so...
@@ -211,9 +223,9 @@ function factory () return function ()
             key = "erasure_options",
             title = "Options",
             values = {
-            ["Option 1 - Preserve existing markers but add new ones where necessary"] = "add_to",
+            ["Option 1 - Preserve existing markers but add new ones where detected"] = "add_to",
             ["Option 2 - Don't add ANY new markers to regions with existing markers"] = "preserve",
-            ["Option 3 - Erase all existing transient markers and add new ones"] = "erase"
+            ["Option 3 - Erase all existing transient markers and generate new ones"] = "erase"
             }
           },
           { type = "label", title = ""}, -- Spacer. -----------------------
@@ -389,7 +401,7 @@ function factory () return function ()
 
         region:clear_transients() -- Doing this to *all* regions, even if some don't have them; should be harmless.
 
-        local transients = region:transients() -- List of *detected* transient posisions (in samplepos_t).
+        local transients = region:transients() -- List of *detected* transient positions (in samplepos_t).
 
         for proposed_transient in transients:iter() do
 
@@ -505,10 +517,60 @@ function factory () return function ()
   if option == "align_globally" then
 
     local sel = Editor:get_selection()
-    local region_list = sel and sel.regions and sel.regions:regionlist()
+    local trans_exist = false
 
-    for r in region_list:iter() do
-      local ar = r:to_audioregion()
+    for region in sel.regions:regionlist ():iter () do
+      if region:has_transients() then
+        trans_exist = true -- Only need one!
+        break -- Break out of the loop.
+      end
+    end
+
+    if trans_exist then
+
+      local user_transients = {} -- A table for storing *current, existing transient markers* for the entire selection.
+
+      -- Initial loop to find and log *current* transient markers across the whole section:
+      for region in sel.regions:regionlist ():iter () do
+
+        --region:maybe_invalidate_transients()
+
+        local transients = region:transients() -- List of detected transient positions (in samplepos_t).
+        local current_trans_mark = 0
+
+        for transient in transients:iter() do
+
+          -- Again, user-defined transients *come first* here, thus:
+          if transient >= current_trans_mark then
+            table.insert(user_transients, transient)
+            current_trans_mark = transient -- Update this for the next iteration...
+          else
+            break -- Breaks from further checking.
+          end
+
+        end
+
+      end
+
+      for i, transient in ipairs(user_transients) do ------------------------ Informative...
+        print(i, transient)
+      end
+
+    else -- No transient markers were detected for the selected regions...
+
+      LuaDialog.Message(
+        "No existing transient markers!",
+        string.format(
+          "There are currently no (visible) transient markers\n" ..
+          "on the selected region(s), and therefore none to process.\n\n" ..
+          "Press \"Close\" to return to the main window."
+        ),
+        LuaDialog.MessageType.Info,
+        LuaDialog.ButtonType.Close
+      ):run()
+
+      goto show_main_dialog -- Return to the main/initial window.
+
     end
 
   end
