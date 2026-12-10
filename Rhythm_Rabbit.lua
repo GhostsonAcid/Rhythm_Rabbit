@@ -608,6 +608,7 @@ function factory () return function ()
     -- Introduce some counters:
     local perfect_matches = 0
     local total_trans = 0
+    local region_counter = 0
     local combined_discrepancies = 0
     local worst_case_trans_ahead = 0
     local worst_case_trans_lag = 0
@@ -664,7 +665,7 @@ function factory () return function ()
 
         end
 
-
+        region_counter = region_counter + 1
 
       end
 
@@ -685,15 +686,19 @@ function factory () return function ()
 
     end
 
-    -- IMPORTANT: establish our global (mis)alignment value:
+    -- IMPORTANT: establish our global (mis)alignment value(s):
     local global_misalignment = combined_discrepancies / total_trans
+    -- BUT, first we need to ensure that the value used is a *whole sample* (positive or negative).
+    -- Using this basic math, any whole integer sample amounts should remain the same:
+    local global_misalignment_round = global_misalignment >= 0 and math.floor(global_misalignment + 0.5) or math.ceil(global_misalignment - 0.5)
 
     print("global_misalignment: " .. global_misalignment) --------------------- debug!
-    print("combined_discrepancies: " .. combined_discrepancies)
-    print("worst_case_trans_ahead: " .. worst_case_trans_ahead)
-    print("worst_case_trans_lag: " .. worst_case_trans_lag)
+    print("global_misalignment_round: " .. global_misalignment_round) ---------------------
+    print("combined_discrepancies: " .. combined_discrepancies) ---------------------
+    print("worst_case_trans_ahead: " .. worst_case_trans_ahead) ---------------------
+    print("worst_case_trans_lag: " .. worst_case_trans_lag) ---------------------
 
-    if global_misalignment ~= 0 then -- Skip if they wouldn't move at all.
+    if global_misalignment_round > 1 or global_misalignment_round < -1 then -- Skip if they wouldn't move at all.
 
       local lock_option = "irrelevant"
 
@@ -738,9 +743,9 @@ function factory () return function ()
       for region in sel.regions:regionlist ():iter () do
 
         local region_position = region:position():samples()
-        local new_region_position = region_position + global_misalignment -- May adjust the region_position *positively or negatively*.
+        local new_region_position = region_position + global_misalignment_round -- May adjust the region_position *positively or negatively*.
 
-        region:set_position(Temporal.timepos_t(new_region_position)) -- Have to wrap in "Temporal.timepos_t"; doesn't take samples directly.
+        region:set_position(Temporal.timepos_t(new_region_position)) -- Have to wrap in "Temporal.timepos_t"; doesn't take samples directly; also requires whole integer.
 
         local new_position_confirm = region:position():samples()
 
@@ -758,18 +763,22 @@ function factory () return function ()
         end
       end
 
-      -- Convert global_misalignment to ms for the popups:
-      local global_misalignment_ms = (global_misalignment / sample_rate) * 1000
+      -- Convert global_misalignment_round to ms for the popups:
+      local global_misalignment_ms = (global_misalignment_round / sample_rate) * 1000
       local global_misalignment_ms_inv = global_misalignment_ms * -1
-      local global_misalignment_inv = global_misalignment * -1
+      local global_misalignment_inv = global_misalignment_round * -1
 
-      local worst_case_trans_ahead_new = worst_case_trans_ahead + global_misalignment -- Should work? :? :P o_____o
-      local worst_case_trans_lag_new = worst_case_trans_lag + global_misalignment -- Should work? :? :P o_____o
+      -- Convert a bunch of other stuff for the popup... ....
+      -- I had to confirm these next two on paper because they confused me:
+      local worst_case_trans_ahead_new = worst_case_trans_ahead - global_misalignment_round -- They DO work now though!
+      local worst_case_trans_lag_new = worst_case_trans_lag - global_misalignment_round -- (Unless they don't :P.)
+      local worst_case_trans_ahead_new_ms = (worst_case_trans_ahead_new / sample_rate) * 1000
+      local worst_case_trans_lag_new_ms = (worst_case_trans_lag_new / sample_rate) * 1000
 
       local lag_ahead_text1 = "ahead by"
       local lag_ahead_text2 = "pushed backward"
 
-      if global_misalignment < 0 then -- Conditional text.
+      if global_misalignment_round < 0 then -- Some nice, conditional text. ~Great job!
         lag_ahead_text1 = "lagging by"
         lag_ahead_text2 = "brought forward"
       end
@@ -783,16 +792,20 @@ function factory () return function ()
             "lines was %s %.2f ms (%d sample(s)).\n" ..
             "The selection has now been %s by\n" ..
             "%.2f ms (%d sample(s)) to counteract this.\n\n" ..
-            "• Current worst-case ahead transient: %d\n" ..
-            "• Current worst-case lagging transient: %d",
+            "• Current worst-case ahead transient: %.2f ms (%d samples)\n" ..
+            "• Current worst-case lagging transient: %.2f ms (%d samples)\n\n" ..
+            "• Number of repositioned/selected regions: %d",
             lag_ahead_text1,
             global_misalignment_ms,
-            global_misalignment,
+            global_misalignment_round,
             lag_ahead_text2,
             global_misalignment_ms_inv,
             global_misalignment_inv,
+            worst_case_trans_ahead_new_ms,
             worst_case_trans_ahead_new,
-            worst_case_trans_lag_new
+            worst_case_trans_lag_new_ms,
+            worst_case_trans_lag_new,
+            region_counter
           ),
           LuaDialog.MessageType.Info,
           LuaDialog.ButtonType.Close
@@ -812,8 +825,8 @@ function factory () return function ()
 
       end
 
-    elseif global_misalignment == 0 then -- Being explicit, yet again...
-
+    else -- Means that global_misalignment is somewhere between -0.5 and 0.5 (-before rounding), -too small to care about.  If we instead *allowed*
+         -- for repositioning in these cases, we could shift the selecttion forward a sample, and then backward a sample *indefinitely* ... -___-
       LuaDialog.Message(
         "No movement required!",
         string.format(
@@ -821,7 +834,7 @@ function factory () return function ()
           "current tempo-map/grid.  In other words, when compared\n" ..
           "to the current grid lines, the overall, combined/average\n" ..
           "deviation of all transients within the selection is\n" ..
-          "precisely 0 samples.\n\n" ..
+          "less than 1 sample.\n\n" ..
           "Press \"Close\" to return to the main window."
         ),
         LuaDialog.MessageType.Info,
