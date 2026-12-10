@@ -131,12 +131,12 @@ function factory () return function ()
   -- Trying to justify here why I should continue making this script...
   -- (I mean, if there's 'too' few differences, and the benefits won't be that obvious, then why do it?)
 
-  -- 1. Transient markers are *persistent* here.
-      -- This allows for further alignment later-on without Rhythm-Ferret-style re-determination of transients.
+  -- 1. Transient markers are *persistent* here, and this is the most important difference.
+      -- This allows for further transient-to-grid alignment operations in the future, without re-determination of transients.
       -- Ensures crossfades remain at whatever specified (or updated) 'distance' from given transients.
   -- 2. Transient markers do NOT necessarily imply region split locations.
       -- Again, this...
-  -- 3. 
+  -- 3. 'Transient Analysis' is a convenient tool for checking overall transient 'tightness' from song-to-song or part-to-part.
 
 
   -------------------------------------------------------------------
@@ -229,7 +229,7 @@ function factory () return function ()
             }
           },
           { type = "label", title = ""}, -- Spacer. -----------------------
-          { type = "label", title = "Please choose a ms amount to prevent too-close transients from being added:"},
+          { type = "label", title = "Also, please choose a ms amount to prevent too-close transients from being added:"},
           { type = "number", key = "ignore_thresh_ms", title = "Threshold in ms",  min = 0, max = 5000, step = 1, digits = 0, default = 50 }
           }
         )
@@ -296,10 +296,12 @@ function factory () return function ()
           print("Our temporary tranient marker temp_trans_mark: " .. temp_trans_mark) ------------------------ Convert to a 'debug print'.
 
           local transients = region:transients() -- List of detected transient posisions (in samplepos_t).
-          local user_transients = {} -- A table for storing *current, user-defined transient markers* for the given region.
+
+          -- Tables for storing *current, user-defined transient markers*, and Ardour-detected ones:
+          local user_transients = {}
           local ardour_transients = {}
 
-          local user_trans_logged = false
+          local user_trans_logged = false -- Flipped to true once all user_transients are logged.
 
           for transient in transients:iter() do
 
@@ -322,7 +324,7 @@ function factory () return function ()
 
           end
 
-          region:remove_transient(temp_trans_mark) -- Now remove ours.
+          region:remove_transient(temp_trans_mark) -- Now remove our temp one.
 
           -- Subsequent loop to add *new* markers, and ONLY ones not 'too' close to any other ones logged:
           for _, proposed_transient in ipairs(ardour_transients) do
@@ -330,8 +332,6 @@ function factory () return function ()
             -- These define the 'safe space' around the current, proposed/detected transient location:
             local prop_trans_space_before = proposed_transient - ignore_thresh_samp
             local prop_trans_space_after = proposed_transient + ignore_thresh_samp
-            -- And now one *after* the previous, successfully-added marker:
-            --local prev_trans_mark_space_after = prev_trans_mark + ignore_thresh_samp
 
             local safe = false
 
@@ -345,7 +345,7 @@ function factory () return function ()
                     safe = true
                   else
                     safe = false
-                    print("Safe = false 1") ------------------------ Convert to a 'debug print'.
+                    --print("Safe = false 1") ------------------------ Convert to a 'debug print'.
                     break -- Breaks out of the loop once a 'too-close' existing marker has been spotted.
                   end
 
@@ -355,7 +355,7 @@ function factory () return function ()
                     safe = true
                   else
                     safe = false
-                    print("Safe = false 2") ------------------------ Convert to a 'debug print'.
+                    --print("Safe = false 2") ------------------------ Convert to a 'debug print'.
                     break -- Breaks out of the loop once a 'too-close' existing marker has been spotted.
                   end
 
@@ -363,7 +363,7 @@ function factory () return function ()
 
               else
                 safe =false
-                print("Safe = false 3") ------------------------ Convert to a 'debug print'.
+                --print("Safe = false 3") ------------------------ Convert to a 'debug print'.
                 break -- Breaks out of the loop if SOMEHOW they're exactly equal (-very unlikely, but possible o___o).
               end
               
@@ -373,7 +373,7 @@ function factory () return function ()
 
             if safe then -- The detected transient location is not 'too' close to warrant ignoring it, thus...
 
-              region:add_transient(proposed_transient) -- Add a *user-defined transient marker* at each detected transient location.
+              region:add_transient(proposed_transient)
               -- IMPORTANT: Add the newly created marker into user_transients so that
               -- further checks in the loop above avoid creating duplicate markers:
               table.insert(user_transients, proposed_transient)
@@ -410,14 +410,14 @@ function factory () return function ()
 
           if proposed_transient >= prev_trans_mark_space_after then -- New check to catch annoyingly-close, detected transients.
             safe = true
-          else
-            safe = false
           end
 
           if safe then
             region:add_transient(proposed_transient) -- Add a transient marker at each detected transient location.
-            trans_mark_added_counter = trans_mark_added_counter + 1 -- Add the created transient marker to the created markers counter.
-            prev_trans_mark = proposed_transient
+            prev_trans_mark = proposed_transient -- Mutate prev_trans_mark accordingly.
+            trans_mark_added_counter = trans_mark_added_counter + 1
+          else
+            trans_mark_not_added_counter = trans_mark_not_added_counter + 1
           end
 
         end
