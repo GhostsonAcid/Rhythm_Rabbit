@@ -10,9 +10,13 @@ ardour {
 
 function factory () return function ()
 
-  --------------------------------------------------------------------------------------
-  -------------- Step 0: Initial Checks and Establish Global Functions ---------------
-  --------------------------------------------------------------------------------------
+  ----------------------------------------------------------------------------
+  -------------- Initial Checks and Establish Global Functions ---------------
+  ----------------------------------------------------------------------------
+
+  local sample_rate = Session:nominal_sample_rate()
+  local grid_type = Editor:grid_type()
+  local grid_divisions = Editor:get_grid_beat_divisions(grid_type)
 
   local sel = Editor:get_selection()
   local region_list = sel and sel.regions and sel.regions:regionlist()
@@ -94,9 +98,54 @@ function factory () return function ()
 
   end
 
-  ----------------------------------------------------------
-  -------------- Step 1: Manifest Main Popup ---------------
-  ----------------------------------------------------------
+  -- A function to take a transient marker (-which here is just a timeline location in *"absolute"* samples) and
+  -- return the nearest two grid lines, as defined by whatever grid the user has activated in the DAW/editor currently:
+  local function get_nearest_grid_lines (transient)
+
+    local bar_mod = grid_divisions == -1 and 1 or 0
+    local beat_div = grid_divisions > 0 and grid_divisions or 1
+
+    if grid_divisions == 0 then
+        print("-Unsupported grid type!") ---------------------- debug!
+        return
+    end
+
+    local map = Temporal.TempoMap.read()
+
+    local transient_sc_pos = map:superclock_at(Temporal.timepos_t(transient))
+    local search_range = Temporal.superclock_ticks_per_second() * 5 -- Establishes a *5-second* search-range before and after the input transient marker.
+    local nearest_grid_lines = Temporal.TempoMapPoints() -- Have to feed a *TempoMapPoints() object* into grid() to have it filled properly!
+
+    -- "math.max(0, region_sc - search_range)" -to avoid negative values.
+    map:grid(nearest_grid_lines, math.max(0, transient_sc_pos - search_range), transient_sc_pos + search_range, bar_mod, beat_div)
+
+    local grid_line_match = false -- For explicitly keeping-track of situations where the input transient position exactly == a grid_line's.
+    local nearest_grid_line_before = nil
+    local nearest_grid_line_after = nil
+
+    for i = 0, nearest_grid_lines:size() - 1 do -- Iterate through whatever's now in the "nearest_grid_lines" list, as returned by a use of grid()...
+                                                -- Subtract by 1 because it's starting with 0.
+      local grid_line = nearest_grid_lines:at(i):sample(sample_rate) -- Convert location of entry in nearest_grid_lines to samples.
+
+      if grid_line == transient then -- Will likely be more common *after* a 'global' (-or esp. a 'granular') alignment operation has taken place.
+        grid_line_match = true
+        nearest_grid_line_before = grid_line -- Not techincally 'before', but I'd rather return something not nil.
+      elseif grid_line <= transient then
+        nearest_grid_line_before = grid_line -- Keep mutating this until the last, closest (before) grid_line...
+      else
+        nearest_grid_line_after = grid_line
+        break -- Immediately stop looking(!); all other, later grid lines are irrelevant now.
+      end
+
+    end
+
+    return grid_line_match, nearest_grid_line_before, nearest_grid_line_after
+
+  end
+
+  --------------------------------------------------
+  -------------- Manifest Main Popup ---------------
+  --------------------------------------------------
 
   ::show_main_dialog:: -- For returning from viewing "Workflow Recommendations, Etc.".
 
@@ -108,14 +157,15 @@ function factory () return function ()
       key = "editing_option",
       title = "Options",
       values = { -- Some might need additional spaces, FYI: ------------------
-      ["Option 1: Mark Transients"] = "mark_trans", -- Mark, then manual checking & editing of markers, almost certainly.
-      ["Option 2: Align Globally"] = "align_globally", -- 'Global alignment-to-tempo-map' action.
+      ["Option 1: Analyze Transients"] = "analyze_trans",
+      ["Option 2: Mark Transients"] = "mark_trans", -- Mark, then manual checking & editing of markers, almost certainly.
+      ["Option 3: Align Globally"] = "align_globally", -- 'Global alignment-to-tempo-map' action.
       -- Should then inform user about the max and minimum, and perhaps average(?) deviation after 'global' alignment.
       -- Would be useful for the next step, maybe.(?)
-      ["Option 3: Split Into Regions"] = "split_into_regions", -- 
-      ["Option 4: Align Transients"] = "align_trans", -- 
-      ["Option 5: Overlap and Crossfade"] = "overlap_and_cross", -- This should also *'amend'/alter* existing overlaps? Hmm...
-      ["Option 6: Clear All Transient Markers"] = "clear_all",
+      ["Option 4: Split Into Regions"] = "split_into_regions", -- 
+      ["Option 5: Align Transients"] = "align_trans", -- 
+      ["Option 6: Overlap and Crossfade"] = "overlap_and_cross", -- This should also *'amend'/alter* existing overlaps? Hmm...
+      ["Option 7: Clear All Transient Markers"] = "clear_all",
       ["Workflow Recommendations, Etc."] = "help"
       },
       { type = "heading", title = "Descriptions:\n" },
@@ -240,9 +290,21 @@ function factory () return function ()
 
   end
 
-  ----------------------------------------------------------------------------------------------------------------------------------------
-  ------------------------------------------------------- MARK TRANSIENTS LOGIC ----------------------------------------------------------
-  ----------------------------------------------------------------------------------------------------------------------------------------
+  --------------------------------------------------------------------------------------------------------------------------------------------
+  --------------------------------------------------------------------------------------------------------------------------------------------
+  ------------------------------------------------------- Option 1: Analyze Transients -------------------------------------------------------
+  --------------------------------------------------------------------------------------------------------------------------------------------
+  --------------------------------------------------------------------------------------------------------------------------------------------
+
+  if option == "analyze_trans" then
+
+  end
+
+  -----------------------------------------------------------------------------------------------------------------------------------------
+  -----------------------------------------------------------------------------------------------------------------------------------------
+  ------------------------------------------------------- Option 2: Mark Transients -------------------------------------------------------
+  -----------------------------------------------------------------------------------------------------------------------------------------
+  -----------------------------------------------------------------------------------------------------------------------------------------
 
   if option == "mark_trans" then
 
@@ -321,7 +383,6 @@ function factory () return function ()
     local region_counter = 0 -- Counter for number of selected regions processed.
 
     -- Now convert the desired ignore_thresh_ms to samples:
-    local sample_rate = Session:nominal_sample_rate()
     local ignore_thresh_samp = sample_rate * (ignore_thresh_ms / 1000) -- Convert to samples given the current project's SR.
 
     if erasure_choice == "add_to" or erasure_choice == "preserve" then
@@ -518,9 +579,11 @@ function factory () return function ()
 
   end
 
-  ---------------------------------------------------------------------------------------------------------------------------------------
-  ------------------------------------------------------- ALIGN GLOBALLY LOGIC ----------------------------------------------------------
-  ---------------------------------------------------------------------------------------------------------------------------------------
+  ----------------------------------------------------------------------------------------------------------------------------------------
+  ----------------------------------------------------------------------------------------------------------------------------------------
+  ------------------------------------------------------- Option 3: Align Globally -------------------------------------------------------
+  ----------------------------------------------------------------------------------------------------------------------------------------
+  ----------------------------------------------------------------------------------------------------------------------------------------
 
   if option == "align_globally" then
 
@@ -534,34 +597,65 @@ function factory () return function ()
       end
     end
 
+    -- Introduce some counters:
+    local perfect_matches = 0
+    local total_trans = 0
+    local combined_discrepancies = 0
+    local worst_case_trans_ahead = 0
+    local worst_case_trans_lag = 0
+
     if trans_exist then
 
-      local user_transients = {} -- A table for storing *current, existing transient markers* for the entire selection.
-
-      -- Initial loop to find and log *current* transient markers across the whole section:
       for region in sel.regions:regionlist ():iter () do
 
-        --region:maybe_invalidate_transients()
+        if region:has_transients() then
 
-        local transients = region:transients() -- List of detected transient positions (in samplepos_t).
-        local current_trans_mark = 0
+          local user_transients, ardour_transients = differentiate_transients(region) -- Get user_transients returned from our 'super cool' function. :)
 
-        for transient in transients:iter() do
+          --for i, transient in ipairs(user_transients) do ------------------------ Informative...
+            --print(i, transient)
+          --end
 
-          -- Again, user-defined transients *come first* here, thus:
-          if transient >= current_trans_mark then
-            table.insert(user_transients, transient)
-            current_trans_mark = transient -- Update this for the next iteration...
-          else
-            break -- Breaks from further checking.
+          for _, transient in ipairs(user_transients) do
+
+            local grid_line_match, nearest_grid_line_before, nearest_grid_line_after = get_nearest_grid_lines(transient)
+
+            print("Grid line matches exactly?: " .. tostring(grid_line_match))
+            print("Nearest before: " .. nearest_grid_line_before)
+            print("Nearest after: " .. nearest_grid_line_after)
+
+            if grid_line_match then
+
+              perfect_matches = perfect_matches + 1 -- Count instances where the input transient's position *perfectly* matches/equals (in samples) the 'before' grid_line.
+              combined_discrepancies = combined_discrepancies + 0 -- Being explicit here; not needed.
+
+            else
+
+              local before_dist = transient - nearest_grid_line_before
+              local after_dist = nearest_grid_line_after - transient
+              local closest_dist = math.min(before_dist, after_dist)
+
+              if closest_dist == before_dist then
+                closest_dist = closest_dist * -1 -- Mutate to a *negative* value to imply that the nearest grid line is *ahead* of the transient (e.g. like a lagging snare).
+                if worst_case_trans_lag > closest_dist then
+                  worst_case_trans_lag = closest_dist -- Mutate worst_case_trans_lag to whatever 'worst' transient w/res to the grid_line.
+                end
+              else -- Is the after_dist amount...
+                if worst_case_trans_ahead < closest_dist then
+                  worst_case_trans_ahead = closest_dist -- Mutate worst_case_trans_ahead similarly.
+                end
+              end
+
+              combined_discrepancies = combined_discrepancies + closest_dist -- Update the 'combined discrepancies' value.
+
+            end
+
+            total_trans = total_trans + 1 -- Keep track of transients (i.e. transient markers) encountered.
+
           end
 
         end
 
-      end
-
-      for i, transient in ipairs(user_transients) do ------------------------ Informative...
-        print(i, transient)
       end
 
     else -- No transient markers were detected for the selected regions...
@@ -581,32 +675,47 @@ function factory () return function ()
 
     end
 
+    local global_misalignment = combined_discrepancies / total_trans
+
+    print("global_misalignment: " .. global_misalignment)
+    print("combined_discrepancies: " .. combined_discrepancies)
+    print("worst_case_trans_ahead: " .. worst_case_trans_ahead)
+    print("worst_case_trans_lag: " .. worst_case_trans_lag)
+
   end
 
-  -------------------------------------------------------------------------------------------------------------------------------------------
-  ------------------------------------------------------- SPLIT INTO REGIONS LOGIC ----------------------------------------------------------
-  -------------------------------------------------------------------------------------------------------------------------------------------
+  --------------------------------------------------------------------------------------------------------------------------------------------
+  --------------------------------------------------------------------------------------------------------------------------------------------
+  ------------------------------------------------------- Option 4: Split Into Regions -------------------------------------------------------
+  --------------------------------------------------------------------------------------------------------------------------------------------
+  --------------------------------------------------------------------------------------------------------------------------------------------
 
   if option == "split_into_regions" then
   end
 
-  -----------------------------------------------------------------------------------------------------------------------------------------
-  ------------------------------------------------------- ALIGN TRANSIENTS LOGIC ----------------------------------------------------------
-  -----------------------------------------------------------------------------------------------------------------------------------------
+  ------------------------------------------------------------------------------------------------------------------------------------------
+  ------------------------------------------------------------------------------------------------------------------------------------------
+  ------------------------------------------------------- Option 5: Align Transients -------------------------------------------------------
+  ------------------------------------------------------------------------------------------------------------------------------------------
+  ------------------------------------------------------------------------------------------------------------------------------------------
 
   if option == "align_trans" then
   end
 
-  ----------------------------------------------------------------------------------------------------------------------------------------------
-  ------------------------------------------------------- OVERLAP AND CROSSFADE LOGIC ----------------------------------------------------------
-  ----------------------------------------------------------------------------------------------------------------------------------------------
+  -----------------------------------------------------------------------------------------------------------------------------------------------
+  -----------------------------------------------------------------------------------------------------------------------------------------------
+  ------------------------------------------------------- Option 6: Overlap and Crossfade -------------------------------------------------------
+  -----------------------------------------------------------------------------------------------------------------------------------------------
+  -----------------------------------------------------------------------------------------------------------------------------------------------
   
   if option == "overlap_and_cross" then
   end
 
-  ----------------------------------------------------------------------------------------------------------------------------------------------------
-  ------------------------------------------------------- CLEAR ALL TRANSIENT MARKERS LOGIC ----------------------------------------------------------
-  ----------------------------------------------------------------------------------------------------------------------------------------------------
+  -----------------------------------------------------------------------------------------------------------------------------------------------------
+  -----------------------------------------------------------------------------------------------------------------------------------------------------
+  ------------------------------------------------------- Option 7: Clear All Transient Markers -------------------------------------------------------
+  -----------------------------------------------------------------------------------------------------------------------------------------------------
+  -----------------------------------------------------------------------------------------------------------------------------------------------------
 
   if option == "clear_all" then
 
