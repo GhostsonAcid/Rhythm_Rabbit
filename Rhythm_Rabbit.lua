@@ -590,12 +590,16 @@ function factory () return function ()
     local sel = Editor:get_selection()
     local trans_exist = false
     local locked_regions = {}
+    local some_region_locked = false
 
     -- Initial checks:
     for region in sel.regions:regionlist ():iter () do
 
-      if region:locked() then
+      local lock_state = region:locked() and "Locked" or "Unlocked"
+
+      if lock_state == "Locked" then
         table.insert(locked_regions, region)
+        some_region_locked = true
       end
 
       if region:has_transients() then
@@ -708,13 +712,13 @@ function factory () return function ()
           "Region(s) locked in place!",
           {
           { type = "label", title = "One or more regions in your selection are in a locked state." },
-          { type = "label", title = "Would you like this script to unlock them so it can move them?" },
+          { type = "label", title = "Would you like this script to unlock them so it can reposition them?" },
           { type = "dropdown",
             key = "lock_options",
             title = "Options",
             values = {
-            ["Option 1 - Yes, unlock all locked regions, but lock them again when done"] = "unlock_lock",
-            ["Option 2 - Yes, unlock all regions and leave them unlocked"] = "unlock"
+            ["1: Yes, unlock all locked regions, but lock them again when done"] = "unlock_lock",
+            ["2: Yes, unlock all regions and leave them unlocked"] = "unlock"
             --["Option 3 - No, leave locked regions exactly where they are"] = "leave_locked"
             }
           },
