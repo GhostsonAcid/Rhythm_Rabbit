@@ -19,14 +19,18 @@ function factory () return function ()
   -- This list here should ultimately contain ALL user-definable values/defaults/settings.
 
   -- Mark Transients related:
-
   -- Establish a length of time where if a detected trans. marker is this close to an existing one, we won't create one there.  
   -- Also, note that we later convert this to samples and utilize "ignore_thresh_samp" instead:
   local ignore_thresh_ms = 50 -- Value in ms.
 
+
+  -- Align Granularly related:
+  -- The default percentage used for the "alignment strength" value.
+  local align_strength = 90
+
   -- Other:
 
-  local near_perf_match_thresh = 0.1 -- Not used yet; a value in ms.
+  local near_perf_match_thresh = 0.1 -- Not used yet; *a value in ms*.
 
   ----------------------------------------------------------------------------
   -------------- Initial Checks and Establish Global Functions ---------------
@@ -64,7 +68,7 @@ function factory () return function ()
     end
   end
 
-  local function differentiate_transients (region)
+  local function differentiate_transients(region)
 
     --[[ And so here is my 'clever'(?) but hacky way to differentiate between *user-defined transient markers* and all the
     other Ardour-detected/defined ones...  According to Robin's comments (and testing), user-defined transients are
@@ -118,7 +122,7 @@ function factory () return function ()
 
   -- A function to take a transient marker (-which here is just a timeline location in *"absolute"* samples) and
   -- return the nearest two grid lines, *as defined by whatever grid the user has activated in the DAW/editor currently*:
-  local function get_nearest_grid_lines (transient)
+  local function get_nearest_grid_lines(transient)
 
     local bar_mod = grid_divisions == -1 and 1 or 0
     local beat_div = grid_divisions > 0 and grid_divisions or 1
@@ -230,6 +234,37 @@ function factory () return function ()
 
   end
 
+  -- This is used during the 'Granular Alignment' option...
+  -- It's a lot lighter than trying to use get_trans_analysis for *individual* transients(/regions):
+  local function get_single_trans_analysis(transient)
+
+    local discrepancy = 0 -- Will mutate soon to the sample-distance from the input transient (marker) to the nearest grid-line/point.
+    local near_perfect_match = false
+
+    local grid_line_match, nearest_grid_line_before, nearest_grid_line_after = get_nearest_grid_lines(transient)
+
+    if grid_line_match then
+      near_perfect_match = true ------------------- Want to update later to something less precise than EXACT.
+    else
+
+      local before_dist = transient - nearest_grid_line_before
+      local after_dist = nearest_grid_line_after - transient
+      local closest_dist = math.min(before_dist, after_dist) -- Take whichever's the lesser amount.
+
+      if closest_dist == before_dist then
+        closest_dist = closest_dist * -1 -- Mutate to a *negative* value to imply that the nearest grid line is *ahead* of the transient (e.g. like a lagging snare).
+      end
+
+      discrepancy = closest_dist
+
+    end
+
+    return discrepancy, near_perfect_match
+
+  end
+
+
+
   --------------------------------------------------
   -------------- Manifest Main Popup ---------------
   --------------------------------------------------
@@ -245,12 +280,10 @@ function factory () return function ()
       title = "Options",
       values = { -- Some might need additional spaces, FYI: ------------------
       ["Option 1: Analyze Transients"] = "analyze_trans",
-      ["Option 2: Mark Transients"] = "mark_trans", -- Mark, then manual checking & editing of markers, almost certainly.
-      ["Option 3: Align Globally"] = "align_globally", -- 'Global alignment-to-tempo-map' action.
-      -- Should then inform user about the max and minimum, and perhaps average(?) deviation after 'global' alignment.
-      -- Would be useful for the next step, maybe.(?)
+      ["Option 2: Mark Transients"] = "mark_trans", -- Mark, then do manual checking & editing of markers, almost certainly.
+      ["Option 3: Global Alignment"] = "global_align", -- 'Global alignment-to-tempo-map' action.
       ["Option 4: Split Into Regions"] = "split_into_regions", -- 
-      ["Option 5: Align Transients"] = "align_trans", -- 
+      ["Option 5: Granular Alignment"] = "gran_align", -- 
       ["Option 6: Overlap and Crossfade"] = "overlap_and_cross", -- This should also *'amend'/alter* existing overlaps? Hmm...
       ["Option 7: Clear All Transient Markers"] = "clear_all",
       ["Workflow Recommendations, Etc."] = "help"
@@ -269,12 +302,15 @@ function factory () return function ()
   )
 
   local main_popup_result = main_popup:run()
-  if not main_popup_result then return end -- Safeguard; not really necessary? -----------------
+  if not main_popup_result then return end
 
-  local option = tostring(main_popup_result["editing_option"])
+  local main_editing_option = tostring(main_popup_result["editing_option"])
 
+  ------------------------------------------------
+  -------------- Development Notes ---------------
+  ------------------------------------------------
 
-  -------------- Possible User-specified Variables --------------
+  --[[----------- Possible User-specified Variables --------------
 
   -- 'threshold' amount (-however it's used by Rhythm Ferret).
   -- 'sensitivity' amount (-however it's used by Rhythm Ferret).
@@ -329,53 +365,44 @@ function factory () return function ()
   -- 3. 'Transient Analysis' is a convenient tool for checking overall transient 'tightness' from song-to-song or part-to-part.
 
 
-  -------------------------------------------------------------------
-  -------------- Show "Workflow Recommendations, Etc." --------------
-  -------------------------------------------------------------------
+  -------------- Other Ideas/Notes --------------
 
-  if option == "help" then
+  1. You could have a persisent .tsv(?) log, one per project OR snapshot(???) to keep track of ORIGINAL split-region positions.
+    - Might be useful if you aligned to 100% (from original positions), say, did a bunch
+      of other editing, *then* decided you'd like to hear what 90%, etc., sound like.
+    - Setting back to 0% aligned (i.e. original positions) would require either:
+      A: Keeping crossfades and overlaps but setting them to *linear* ('cause the sound will/should(?) be identical).
+      B: Remove overlaps and disable all relevant fades (-less appealing).
+    - How to deal with situations though where additional, *MANUAL* alignment of regions (here or there) was made?
+      In those situations, you then have a mix of manual edits and auto-aligned ones... Hmm.....
+      - After awhile, I think I came up with a solution for this: Firstly, upon additional uses of the 'Align Transients' option,
+        scan for any discrepancies between where our script *expects* regions to be (based on logged tsv info) and where they
+        *actually* are.  If any regions DO have a positional discrepancy, offer a drop-down menu to choose between:
+        A: Preserve the exact positions of ONLY the manually adjusted regions.
+        B: Reposition ALL regions based on the new strength setting.
+        ...-Seems totally reasonable, as manual-positioning implies you've positioned a TM/region more-or-less *exactly* where you want it.
+    - Actually, what about *FULL* restoration (of un-split regions)? Hmm... -Seems lame. -Let the user do that if they want to,
+      -copy full takes into another playlist beforehand... -Actually, this script could do that, maybe (-see #2). :)
 
-    -- Copied from AudioClipboard, obviously...
-    -- Will update later!
-    local part1 =
-      "                    How to use AudioClipboard:\n\n" ..
-      "         Step 1: Select mono and/or stereo audio regions that you would like to copy, and then use the \"Copy Regions\" " ..
-      " function.\n\n         Step 2: In the project snapshot you would like to paste into, select an audio track and use the " ..
-      "\"Pre-Paste Files\" function.  This step ensures that all of the necessary audio source files are embedded or imported " ..
-      "into the current session as required. (-TIP: Always use \"View File List\" before pre-pasting to ensure proper file usage, " ..
-      "and consider using the \"Manually Select Files to Use\" feature to redirect pasted regions to different/better sources!)\n\n" ..
-      "         Step 3: Select the audio track you wish to paste onto and use the \"Paste Regions\" function.  --> Click OK and watch " ..
-      "your regions appear! ~Done!\n\n\n" ..
-      "                              ⚠ WARNING:\n\n" ..
-      "         Due to the way in which sources and regions are handled via this script, if \"Move relevant automation when " ..
-      "audio regions are moved\" (-under Preferences > Editor) is turned ON during a use of Pre-Paste or Paste into an area with " ..
-      "ANY automation on the track (e.g. fader, pan, plugin, etc.), repeated sliding and ultimately destruction of original automation " ..
-      "curves will occur. Therefore, if you MUST leave that setting on but want to avoid this destruction, then simply paste your " ..
-      "regions onto an empty, throwaway track, and then just move them on from there."
+  2. Ask the user if they'd like to copy un-split (pref. globally-aligned) regions into another playlist before splitting?
+    - Could get messy fast... Although, you could name the playlist something 'Original Drums/Perc' or something, then just reuse
+      one of more regions are backed-up. -DIFFICULT TO IMPLEMENT! -NOT REALLY WORTH IT (-for me personally)?
+
+
+
+
+        -- Get transient position; already exists in absolute samples!
+  -- Get discrepancy to nearest grid line.
+  -- Move region's position by discrepancy * strength!
+  -- Analyze selection afterwards and report.
   
-    LuaDialog.Message("Instructions (1 of 2)", part1, LuaDialog.MessageType.Info, LuaDialog.ButtonType.Close):run()
-  
-    local part2 =
-      "                             How This Script Works:\n\n" ..
-      "         In short, AudioClipboard works by externally logging all relevant and available data for the copied regions into " ..
-      "a file called \"AudioClipboard.tsv\" in a temporary folder offered by your computer.  Then, during Pre-Paste, it scans for " ..
-      "already-present, usable sources, creates a local Region ID Cache (-another, more permanent .tsv file), and ultimately imports" ..
-      "/embeds the remaining sources needed for successful pasting.  And finally, during Pasting, it then clones new audio regions " ..
-      "into existence via IDs provided by the local cache, and utilizes the data in AudioClipboard.tsv to apply all of the saved, " ..
-      "original traits to the clones to recreate the copied regions accordingly.\n\n" ..
-      "                                    Other Notes:\n\n" ..
-      "         Please be aware that currently AudioClipboard does NOT copy/paste original region transient markers, region cue markers, " ..
-      "or ANY 'RegionFX'/'Region Effects' used, the latter being a completely new feature to Ardour 9.  Hopefully in the future I will " ..
-      "address this!\n\n" ..
-      "         This script can be used in conjunction with Ardour's built-in track-template-creator (-right-click on an audio mixer " ..
-      "strip's name, then use \"Save As Template...\") to achieve full track and region duplication from one session/snapshot into another.\n\n" ..
-      "         Also, if you experience any bugs with this script, please submit an \"Issue\" on the GitHub page for AudioClipboard, and/or " ..
-      "post about it on the Ardour forum and link @GhostsonAcid in your comment, and I will try to address it. ~Thank you and enjoy!"
+  -- Hmm...
+  -- Could externally log and recall *original positions* and restore those???
+  --local grid_line_match, nearest_grid_line_before, nearest_grid_line_after = get_nearest_grid_lines(transient)
 
-    LuaDialog.Message("Etc. (2 of 2)", part2, LuaDialog.MessageType.Info, LuaDialog.ButtonType.Close):run()
-    goto show_main_dialog
 
-  end
+
+  -----------------------------------------------------]]
 
   --------------------------------------------------------------------------------------------------------------------------------------------
   --------------------------------------------------------------------------------------------------------------------------------------------
@@ -383,7 +410,7 @@ function factory () return function ()
   --------------------------------------------------------------------------------------------------------------------------------------------
   --------------------------------------------------------------------------------------------------------------------------------------------
 
-  if option == "analyze_trans" then
+  if main_editing_option == "analyze_trans" then
 
     local trans_exist = false
     local some_region_locked = false
@@ -507,7 +534,7 @@ function factory () return function ()
   -----------------------------------------------------------------------------------------------------------------------------------------
   -----------------------------------------------------------------------------------------------------------------------------------------
 
-  if option == "mark_trans" then
+  if main_editing_option == "mark_trans" then
 
     ---------------------- Need to wrap in a rev command!
 
@@ -777,13 +804,13 @@ function factory () return function ()
 
   end
 
-  ----------------------------------------------------------------------------------------------------------------------------------------
-  ----------------------------------------------------------------------------------------------------------------------------------------
-  ------------------------------------------------------- Option 3: Align Globally -------------------------------------------------------
-  ----------------------------------------------------------------------------------------------------------------------------------------
-  ----------------------------------------------------------------------------------------------------------------------------------------
+  ------------------------------------------------------------------------------------------------------------------------------------------
+  ------------------------------------------------------------------------------------------------------------------------------------------
+  ------------------------------------------------------- Option 3: Global Alignment -------------------------------------------------------
+  ------------------------------------------------------------------------------------------------------------------------------------------
+  ------------------------------------------------------------------------------------------------------------------------------------------
 
-  if option == "align_globally" then
+  if main_editing_option == "global_align" then
 
     local trans_exist = false
     local some_region_locked = false
@@ -915,6 +942,7 @@ function factory () return function ()
 
       -- Potential beginnings of code for looping repositioning until no more movements would make sense...
       -- Don't want to deal with right now though... -_____-
+      -- Would probably be insanely complex, mutating terms, adding repositioning amounts, etc., etc...
       --[[
       local total_regions_new,
             total_trans_new,
@@ -934,7 +962,7 @@ function factory () return function ()
       else
       --]]
 
-      -- Now re-lock regions whatever accordingly:
+      -- Now re-lock whatever regions accordingly:
       if lock_option == "unlock_lock" then
         for _, region in ipairs(locked_regions_table) do -- Re-lock just formerly-locked regions...
           region:set_locked(true)
@@ -1051,9 +1079,9 @@ function factory () return function ()
   --------------------------------------------------------------------------------------------------------------------------------------------
   --------------------------------------------------------------------------------------------------------------------------------------------
 
-  if option == "split_into_regions" then
+  if main_editing_option == "split_into_regions" then
 
-    local some_region_has_mult_trans = false -- Need to detect if any selected region has multiple transient markers on it.
+    local some_region_has_multi_trans = false -- Need to detect if any selected region has multiple transient markers on it.
 
     -- Initial checks:
     for region in sel.regions:regionlist ():iter () do
@@ -1061,7 +1089,7 @@ function factory () return function ()
       local user_transients, ardour_transients = differentiate_transients(region)
 
       if #user_transients > 1 then
-        some_region_has_mult_trans = true
+        some_region_has_multi_trans = true
       end
 
       if region:locked() then
@@ -1078,15 +1106,15 @@ function factory () return function ()
 
   end
 
-  ------------------------------------------------------------------------------------------------------------------------------------------
-  ------------------------------------------------------------------------------------------------------------------------------------------
-  ------------------------------------------------------- Option 5: Align Transients -------------------------------------------------------
-  ------------------------------------------------------------------------------------------------------------------------------------------
-  ------------------------------------------------------------------------------------------------------------------------------------------
+  --------------------------------------------------------------------------------------------------------------------------------------------
+  --------------------------------------------------------------------------------------------------------------------------------------------
+  ------------------------------------------------------- Option 5: Granular Alignment -------------------------------------------------------
+  --------------------------------------------------------------------------------------------------------------------------------------------
+  --------------------------------------------------------------------------------------------------------------------------------------------
 
-  if option == "align_trans" then
+  if main_editing_option == "gran_align" then
 
-    local some_region_has_mult_trans = false -- Need to detect if any selected region has multiple transient markers on it.
+    local some_region_has_multi_trans = false -- Need to detect if any selected region has multiple transient markers on it.
     local all_have_trans = true -- Check if all regions have transients; if not, we will ask to make a new selection!(?)
     local some_region_locked = false
     local locked_regions_table = {}
@@ -1098,7 +1126,7 @@ function factory () return function ()
       local user_transients, ardour_transients = differentiate_transients(region)
 
       if #user_transients > 1 then
-        some_region_has_mult_trans = true
+        some_region_has_multi_trans = true
       end
 
       if region:locked() then
@@ -1115,7 +1143,76 @@ function factory () return function ()
 
     local align_option = "irrelevant"
 
-    if some_region_has_mult_trans then
+    if not all_have_trans then
+
+      LuaDialog.Message(
+        "Region(s) missing transient markers!",
+        string.format(
+          "There are currently no (visible) transient markers\n" ..
+          "on one or more selected region(s)!\n\n" ..
+          "Press select only regions with transient markers.\n\n" ..
+          "Press \"Close\" to return to the main window."
+        ),
+        LuaDialog.MessageType.Info,
+        LuaDialog.ButtonType.Close
+      ):run()
+
+      goto show_main_dialog -- Return to the main/initial window.
+
+    end
+
+    --[[
+    local globally_aligned = true --------------- Just check if global alignment has occurred by running a new analysis?
+
+    -- Run analysis here...
+
+    if not globally_aligned then
+
+      local global_dialog = LuaDialog.Dialog("Region(s) not globally aligned!", {
+        { type = "label", title = "It appears your region selection has not been fully," },
+        { type = "label", title = "'globally aligned' to the current tempo-map grid-lines." },
+        { type = "label", title = "" }, -- Spacer
+        { type = "label", title = "Are you okay with this, or would you like to go back?" },
+        { type = "label", title = "" }, -- Spacer
+        { type = "label", title = "Hit \"Cancel\" to return to the main window, or \"Okay\" to proceed." },
+        { type = "label", title = " " } -- Spacer ----------------------------
+        }
+      )
+
+      local global_result = global_dialog:run()
+
+      if not global_result then goto show_main_dialog end -- Return to the main/initial window if the user hits Cancel.
+
+    end
+    --]]
+
+    local gran_align_popup = LuaDialog.Dialog(
+      "Option 5: Granular Alignment",
+      {
+      { type = "label", title = "This editing action will take selected regions with" },
+      { type = "label", title = "transient markers (-typically one per region) and reposition" },
+      { type = "label", title = "each individually to align its marker(s) more with the current" },
+      { type = "label", title = "grid lines, given the specific \"alignment stength\" value below." },
+      { type = "label", title = "" }, -- Spacer.
+      { type = "heading", title = "What Alignment Strength would you like to use?" },
+      { type = "label", title = "100% is full transient-marker to grid-line alignment." },
+      { type = "label", title = "Conversely, setting 0% won't reposition the selection at all." },
+      { type = "number", key = "align_strength", title = "Strength",  min = -100, max = 100, step = 1, digits = 0, default = align_strength },
+      -- This next one might not be good or in anyway 'appealing'?....
+      -- I suppose *globally-aligned* transients should have approx. equal amounts TMs *before* and *after* grid lines, no?
+      -- 'Cause if all (or most) were either before or after, then a negative value here would be 'a weird equivalent' to simply *nudging*:
+      { type = "label", title = "Note that you can also set a *negative* percentage (0 to -100%)" }, ------ Increase to -200%, maybe?
+      { type = "label", title = "to make alignment worse. ~This can be used for creative effect." } ------- affect?
+      }
+    )
+  
+    local gran_align_result = gran_align_popup:run()
+    if not gran_align_result then return end
+  
+    align_strength = gran_align_result["align_strength"] -- -100 to +100 value; mutates align_strength accordingly.
+    local align_strength_frac = align_strength / 100 -- Mutate to a value between -1 and 1.
+
+    if some_region_has_multi_trans then
 
       local align_dialog = LuaDialog.Dialog(
         "Multiple transient markers on region(s)!",
@@ -1123,7 +1220,7 @@ function factory () return function ()
         { type = "label", title = "One or more regions in your selection have more than one transient marker." },
         { type = "label", title = "How would you like these regions to be handled?" },
         { type = "dropdown",
-          key = "align_options",
+          key = "multi_trans_options",
           title = "Options",
           values = {
           ["1: Use ALL of the region's transient markers to 'globally align' it to the grid lines"] = "align_global",
@@ -1141,7 +1238,7 @@ function factory () return function ()
       local align_result = align_dialog:run()
       if not align_result then goto show_main_dialog end
 
-      align_option = tostring(align_result["align_options"])
+      multi_trans_option = tostring(align_result["multi_trans_options"])
 
     end
 
@@ -1183,6 +1280,60 @@ function factory () return function ()
       end
     end
 
+    -- INITIATE CORE LOGIC LOOP:
+    for region in sel.regions:regionlist ():iter () do
+
+      local region_position = region:position():samples() -- Establish the region's position in absolute samples (-pretty sure absolute).
+      local user_transients, ardour_transients = differentiate_transients(region) -- Get user_transients returned...
+
+      if #user_transients == 1 then
+
+        local transient = user_transients[1] -- Establish (what should be) the *single* transient marker *visibly* present on the region.
+
+        local discrepancy, near_perfect_match = get_single_trans_analysis(transient) -- Send to the *single-TM*-analysis function...
+
+        -- In samples:
+        local full_repos_amount = discrepancy * -1 -- Invert the discrepancy value to give us the sample-distance to move the region.
+        local final_repos_amount = samp_full_repos_amount * align_strength_frac -- Times by the fractional alignment strength value (-1 to 1).
+
+        local new_region_position = region_position + final_repos_amount -- Should shift it accordingly!(?)
+
+        -- Now, finally, reposition the region...
+        -- Have to wrap this in "Temporal.timepos_t"; doesn't take samples directly...
+        -- Also this requires a whole integer, but discrepancy should always be whole in this case:
+        region:set_position(Temporal.timepos_t(new_region_position))
+
+        ----------- Anything else?
+
+      else -- Region has *more than one* transient marker! -Should NOT include regions with 0 transients, as they were filtered-out earlier.
+
+        -- Requires special handling based on dd-menu selection...
+
+      end
+
+    end
+
+
+
+
+
+
+
+    -- Now re-lock whatever regions accordingly:
+    if lock_option == "unlock_lock" then
+      for _, region in ipairs(locked_regions_table) do -- Re-lock just formerly-locked regions...
+        region:set_locked(true)
+      end
+    elseif lock_option == "unlock_lock_all" then
+      for region in sel.regions:regionlist ():iter () do -- Re-lock/lock ALL selected regions...
+        region:set_locked(true)
+      end
+    end
+
+
+
+
+
 
 
 
@@ -1194,7 +1345,7 @@ function factory () return function ()
   -----------------------------------------------------------------------------------------------------------------------------------------------
   -----------------------------------------------------------------------------------------------------------------------------------------------
   
-  if option == "overlap_and_cross" then
+  if main_editing_option == "overlap_and_cross" then
   end
 
   -----------------------------------------------------------------------------------------------------------------------------------------------------
@@ -1203,7 +1354,7 @@ function factory () return function ()
   -----------------------------------------------------------------------------------------------------------------------------------------------------
   -----------------------------------------------------------------------------------------------------------------------------------------------------
 
-  if option == "clear_all" then
+  if main_editing_option == "clear_all" then
 
     local trans_exist = false
 
@@ -1256,6 +1407,56 @@ function factory () return function ()
       goto show_main_dialog -- Return to the main/initial window.
 
     end
+
+  end
+
+  ----------------------------------------------------------------------------------------------------------------------------------------------
+  ----------------------------------------------------------------------------------------------------------------------------------------------
+  ------------------------------------------------------- Workflow Recommendations, Etc. -------------------------------------------------------
+  ----------------------------------------------------------------------------------------------------------------------------------------------
+  ----------------------------------------------------------------------------------------------------------------------------------------------
+
+  if main_editing_option == "help" then
+
+    -- Copied from AudioClipboard, obviously...
+    -- Will update later!
+    local part1 =
+      "                    How to use AudioClipboard:\n\n" ..
+      "         Step 1: Select mono and/or stereo audio regions that you would like to copy, and then use the \"Copy Regions\" " ..
+      " function.\n\n         Step 2: In the project snapshot you would like to paste into, select an audio track and use the " ..
+      "\"Pre-Paste Files\" function.  This step ensures that all of the necessary audio source files are embedded or imported " ..
+      "into the current session as required. (-TIP: Always use \"View File List\" before pre-pasting to ensure proper file usage, " ..
+      "and consider using the \"Manually Select Files to Use\" feature to redirect pasted regions to different/better sources!)\n\n" ..
+      "         Step 3: Select the audio track you wish to paste onto and use the \"Paste Regions\" function.  --> Click OK and watch " ..
+      "your regions appear! ~Done!\n\n\n" ..
+      "                              ⚠ WARNING:\n\n" ..
+      "         Due to the way in which sources and regions are handled via this script, if \"Move relevant automation when " ..
+      "audio regions are moved\" (-under Preferences > Editor) is turned ON during a use of Pre-Paste or Paste into an area with " ..
+      "ANY automation on the track (e.g. fader, pan, plugin, etc.), repeated sliding and ultimately destruction of original automation " ..
+      "curves will occur. Therefore, if you MUST leave that setting on but want to avoid this destruction, then simply paste your " ..
+      "regions onto an empty, throwaway track, and then just move them on from there."
+  
+    LuaDialog.Message("Instructions (1 of 2)", part1, LuaDialog.MessageType.Info, LuaDialog.ButtonType.Close):run()
+  
+    local part2 =
+      "                             How This Script Works:\n\n" ..
+      "         In short, AudioClipboard works by externally logging all relevant and available data for the copied regions into " ..
+      "a file called \"AudioClipboard.tsv\" in a temporary folder offered by your computer.  Then, during Pre-Paste, it scans for " ..
+      "already-present, usable sources, creates a local Region ID Cache (-another, more permanent .tsv file), and ultimately imports" ..
+      "/embeds the remaining sources needed for successful pasting.  And finally, during Pasting, it then clones new audio regions " ..
+      "into existence via IDs provided by the local cache, and utilizes the data in AudioClipboard.tsv to apply all of the saved, " ..
+      "original traits to the clones to recreate the copied regions accordingly.\n\n" ..
+      "                                    Other Notes:\n\n" ..
+      "         Please be aware that currently AudioClipboard does NOT copy/paste original region transient markers, region cue markers, " ..
+      "or ANY 'RegionFX'/'Region Effects' used, the latter being a completely new feature to Ardour 9.  Hopefully in the future I will " ..
+      "address this!\n\n" ..
+      "         This script can be used in conjunction with Ardour's built-in track-template-creator (-right-click on an audio mixer " ..
+      "strip's name, then use \"Save As Template...\") to achieve full track and region duplication from one session/snapshot into another.\n\n" ..
+      "         Also, if you experience any bugs with this script, please submit an \"Issue\" on the GitHub page for AudioClipboard, and/or " ..
+      "post about it on the Ardour forum and link @GhostsonAcid in your comment, and I will try to address it. ~Thank you and enjoy!"
+
+    LuaDialog.Message("Etc. (2 of 2)", part2, LuaDialog.MessageType.Info, LuaDialog.ButtonType.Close):run()
+    goto show_main_dialog
 
   end
 
