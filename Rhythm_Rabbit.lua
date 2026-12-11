@@ -385,6 +385,120 @@ function factory () return function ()
 
   if option == "analyze_trans" then
 
+    local trans_exist = false
+    local some_region_locked = false
+    local locked_regions = 0 -- A counter, here.
+
+    -- Initial checks:
+    for region in sel.regions:regionlist ():iter () do
+
+      if region:locked() then
+        locked_regions = locked_regions + 1
+        some_region_locked = true
+      end
+
+      if region:has_transients() then
+        trans_exist = true
+      end
+
+    end
+
+    -- Define our (6) get_trans_analysis returned items *outside* the next scope:
+    local total_regions = 0 -- Counter for total regions processed.
+    local total_trans = 0 -- Counter for total transient markers processed.
+
+    local combined_discrepancies = 0 -- The combined (i.e. added-to/subtracted-to) sample amount of trans-markers-to-grid-lines discepancies.
+
+    local perfect_matches = 0 -- How many perfect trans-markers-to-grid-lines alignments there are.
+    local worst_case_trans_ahead = 0 -- The furtherest ahead trans-marker w/res to its nearest grid-line.
+    local worst_case_trans_lag = 0 -- The furtherest behind trans-marker w/res to its nearest grid-line.
+
+    if trans_exist then
+
+      total_regions,
+      total_trans,
+      combined_discrepancies,
+      perfect_matches,
+      worst_case_trans_ahead,
+      worst_case_trans_lag =
+        get_trans_analysis(sel.regions:regionlist()) -- Give it the *current selection*, which is fine in this case.
+
+    else -- No transient markers were detected for the selected regions...
+
+      LuaDialog.Message(
+        "No existing transient markers!",
+        string.format(
+          "There are currently no (visible) transient markers\n" ..
+          "on the selected region(s), and therefore none to analyze.\n\n" ..
+          "Press \"Close\" to return to the main window."
+        ),
+        LuaDialog.MessageType.Info,
+        LuaDialog.ButtonType.Close
+      ):run()
+
+      goto show_main_dialog -- Return to the main/initial window.
+
+    end
+
+    -- IMPORTANT: establish our global (mis)alignment value(s):
+    local global_misalignment = combined_discrepancies / total_trans
+    -- It's not crucial simply for analysis here... But to remain consistent with e.g. 'Align Globally',
+    -- we should first ensure that the value used is a *whole sample* (positive or negative).
+    -- Using this basic math, any already-whole integer sample amounts should remain the same:
+    local global_misalignment_round = global_misalignment >= 0 and math.floor(global_misalignment + 0.5) or math.ceil(global_misalignment - 0.5)
+
+    print("global_misalignment: " .. global_misalignment) --------------------- debug!
+    print("global_misalignment_round: " .. global_misalignment_round) ---------------------
+    print("combined_discrepancies: " .. combined_discrepancies) ---------------------
+    print("worst_case_trans_ahead: " .. worst_case_trans_ahead) ---------------------
+    print("worst_case_trans_lag: " .. worst_case_trans_lag) ---------------------
+
+    -- Convert stuff for the popup:
+    local global_misalignment_ms = (global_misalignment_round / sample_rate) * 1000
+    local worst_case_trans_ahead_ms = (worst_case_trans_ahead / sample_rate) * 1000
+    local worst_case_trans_lag_ms = (worst_case_trans_lag / sample_rate) * 1000
+
+    local lock_text = ""
+
+    if some_region_locked then
+      lock_text = tostring("\n• Positionally-locked regions: " .. locked_regions)
+    end
+
+    local lag_ahead_text1 = "ahead by"
+
+    if global_misalignment_round < 0 then -- Some nice, conditional text. ~Great job!
+      lag_ahead_text1 = "lagging by"
+    end
+
+    LuaDialog.Message(
+      "Transient Marker Analysis Results",
+      string.format(
+        "• The average misalignment of transient-markers\n" ..
+        "to grid-lines is %s %.2f ms (%d sample(s)).\n\n" ..
+        "• Selected regions: %d" ..
+        "%s" .. -- For the conditional 'are some regions locked' text.
+        "\n\n• Transient markers analyzed: %d\n" ..
+        "• Worst-case ahead transient: %.2f ms (%d samples)\n" ..
+        "• Worst-case lagging transient: %.2f ms (%d samples)\n" ..
+        "• Transient-marker-to-grid-line, near-perfect matches: %d",
+        lag_ahead_text1,
+        global_misalignment_ms,
+        global_misalignment_round,
+        total_regions,
+        lock_text,
+        total_trans,
+        worst_case_trans_ahead_ms,
+        worst_case_trans_ahead,
+        worst_case_trans_lag_ms,
+        worst_case_trans_lag,
+        perfect_matches
+      ),
+      LuaDialog.MessageType.Info,
+      LuaDialog.ButtonType.Close
+    ):run()
+
+    goto show_main_dialog -- Return to the main/initial window.
+
   end
 
   -----------------------------------------------------------------------------------------------------------------------------------------
@@ -672,20 +786,21 @@ function factory () return function ()
   if option == "align_globally" then
 
     local trans_exist = false
-    local locked_regions = {}
     local some_region_locked = false
+    local locked_regions_table = {}
+    local locked_regions = 0 -- Counter.
 
     -- Initial checks:
     for region in sel.regions:regionlist ():iter () do
 
       if region:locked() then
-        table.insert(locked_regions, region)
+        table.insert(locked_regions_table, region)
         some_region_locked = true
+        locked_regions = locked_regions + 1
       end
 
       if region:has_transients() then
-        trans_exist = true -- Only need one, but won't break loop now, for locked_regions...
-        --break -- Break out of the loop.
+        trans_exist = true -- Only need one, but won't break loop now, for locked_regions_table, etc...
       end
 
     end
@@ -730,7 +845,7 @@ function factory () return function ()
     -- IMPORTANT: establish our global (mis)alignment value(s):
     local global_misalignment = combined_discrepancies / total_trans
     -- BUT, first we need to ensure that the value used is a *whole sample* (positive or negative).
-    -- Using this basic math, any whole integer sample amounts should remain the same:
+    -- Using this basic math, any already-whole integer sample amounts should remain the same:
     local global_misalignment_round = global_misalignment >= 0 and math.floor(global_misalignment + 0.5) or math.ceil(global_misalignment - 0.5)
 
     print("global_misalignment: " .. global_misalignment) --------------------- debug!
@@ -773,7 +888,7 @@ function factory () return function ()
 
       -- Unlock locked regions:
       if lock_option == "unlock_lock" or lock_option == "unlock" then
-        for _, region in ipairs(locked_regions) do
+        for _, region in ipairs(locked_regions_table) do
           region:set_locked(false)
         end
       end
@@ -799,7 +914,7 @@ function factory () return function ()
 
       -- Now re-lock the originally-locked ones, if desired by the user:
       if lock_option == "unlock_lock" then
-        for _, region in ipairs(locked_regions) do
+        for _, region in ipairs(locked_regions_table) do
           region:set_locked(true)
         end
       end
@@ -815,6 +930,16 @@ function factory () return function ()
       local worst_case_trans_lag_new = worst_case_trans_lag - global_misalignment_round -- (Unless they don't :P.)
       local worst_case_trans_ahead_new_ms = (worst_case_trans_ahead_new / sample_rate) * 1000
       local worst_case_trans_lag_new_ms = (worst_case_trans_lag_new / sample_rate) * 1000
+
+      local lock_text = ""
+
+      if some_region_locked then
+        if lock_option == "unlock_lock" then
+          lock_text = tostring("\n• Positionally-locked regions restored: " .. locked_regions) -- locked_regions is a counter now.
+        elseif lock_option == "unlock" then
+          lock_text = tostring("\n• Unlocked regions: " .. locked_regions)
+        end
+      end
 
       local lag_ahead_text1 = "ahead by"
       local lag_ahead_text2 = "pushed backward"
@@ -833,24 +958,26 @@ function factory () return function ()
             "lines was %s %.2f ms (%d sample(s)).\n" ..
             "The selection has now been %s by\n" ..
             "%.2f ms (%d sample(s)) to counteract this.\n\n" ..
-            "• Number of transient markers analyzed: %d\n" ..
-            "• Number of perfect, transient-to-grid-line alignments: %d\n\n" ..
+            "• Repositioned/selected regions: %d" ..
+            "%s" .. -- Locked-regions-related text...
+            "\n\n• Number of transient markers analyzed: %d\n" ..
             "• Current worst-case ahead transient: %.2f ms (%d samples)\n" ..
-            "• Current worst-case lagging transient: %.2f ms (%d samples)\n\n" ..
-            "• Number of repositioned/selected regions: %d",
+            "• Current worst-case lagging transient: %.2f ms (%d samples)\n" ..
+            "• Number of perfect, transient-to-grid-line alignments: %d\n",
             lag_ahead_text1,
             global_misalignment_ms,
             global_misalignment_round,
             lag_ahead_text2,
             global_misalignment_ms_inv,
             global_misalignment_inv,
+            total_regions,
+            lock_text, -------------------
             total_trans,
-            perfect_matches,
             worst_case_trans_ahead_new_ms,
             worst_case_trans_ahead_new,
             worst_case_trans_lag_new_ms,
             worst_case_trans_lag_new,
-            total_regions
+            perfect_matches ------------------------ Not accurate currently. -Must be mutated.
           ),
           LuaDialog.MessageType.Info,
           LuaDialog.ButtonType.Close
@@ -875,7 +1002,7 @@ function factory () return function ()
       LuaDialog.Message(
         "No movement required!",
         string.format(
-          "The selection is perfectly, globally aligned to the\n" ..
+          "The selection is 'perfectly', globally aligned to the\n" ..
           "current tempo-map/grid.  In other words, when compared\n" ..
           "to the current grid lines, the overall, combined/average\n" ..
           "deviation of all transients within the selection is\n" ..
