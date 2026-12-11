@@ -895,6 +895,9 @@ function factory () return function ()
 
       local failed_region = false
 
+
+
+      -- 'CORE OPERATION' HERE:
       -- Now change all of the selected regions' positions by the exact same amount:
       for region in sel.regions:regionlist ():iter () do
 
@@ -911,6 +914,27 @@ function factory () return function ()
         end
 
       end
+
+      -- Potential beginnings of code for looping repositioning until no more movements would make sense...
+      -- Don't want to deal with right now though... -_____-
+      --[[
+      local total_regions_new,
+            total_trans_new,
+            combined_discrepancies_new,
+            perfect_matches_new,
+            worst_case_trans_ahead_new,
+            worst_case_trans_lag_new =
+        get_trans_analysis(sel.regions:regionlist()) -- Give it the *current selection*, which is fine in this case.
+
+      local global_misalignment_new = combined_discrepancies_new / total_trans_new
+      local global_misalignment_round_new = global_misalignment_new >= 0 and math.floor(global_misalignment_new + 0.5) or math.ceil(global_misalignment_new - 0.5)
+
+      -- Means that global_misalignment_new is somewhere between -0.5 and 0.5 (-before rounding), -too small to care about.
+      -- We analyze and move until the best possible global alignment is reached, which in some cases
+      if global_misalignment_round_new > 1 or global_misalignment_round_new < -1 then
+        goto rescan
+      else
+      --]]
 
       -- Now re-lock the originally-locked ones, if desired by the user:
       if lock_option == "unlock_lock" then
@@ -998,7 +1022,7 @@ function factory () return function ()
       end
 
     else -- Means that global_misalignment is somewhere between -0.5 and 0.5 (-before rounding), -too small to care about.  If we instead *allowed*
-         -- for repositioning in these cases, we could shift the selecttion forward a sample, and then backward a sample *indefinitely* ... -___-
+         -- for repositioning in these cases, we could shift the selection forward a sample, and then backward a sample *indefinitely* ... -___-
       LuaDialog.Message(
         "No movement required!",
         string.format(
