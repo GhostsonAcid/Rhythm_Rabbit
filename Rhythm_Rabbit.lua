@@ -19,7 +19,7 @@ function factory () return function ()
   local grid_divisions = Editor:get_grid_beat_divisions(grid_type)
 
   local sel = Editor:get_selection()
-  local region_list = sel and sel.regions and sel.regions:regionlist()
+  local region_list = sel and sel.regions and sel.regions:regionlist() --------------------------------------
 
   -- Check if anything is selected:
   if not region_list or region_list:empty() then
@@ -140,6 +140,75 @@ function factory () return function ()
     end
 
     return grid_line_match, nearest_grid_line_before, nearest_grid_line_after
+
+  end
+
+  local function get_trans_analysis(regions)
+
+    local total_regions = 0
+    local total_trans = 0
+
+    local combined_discrepancies = 0
+
+    local perfect_matches = 0 ----------------- Might want to change to 'near_perfect_match' and have it within like, idk, 10 samples?
+    local worst_case_trans_ahead = 0 ---------- Although, sample lengths change with SR, so perhaps a ms amount?
+    local worst_case_trans_lag = 0
+
+    for region in regions:iter() do
+
+      if region:has_transients() then
+
+        local user_transients, ardour_transients = differentiate_transients(region) -- Get user_transients returned from our 'super cool' function. :)
+
+        --for i, transient in ipairs(user_transients) do ------------------------ Informative...
+          --print(i, transient)
+        --end
+
+        for _, transient in ipairs(user_transients) do
+
+          local grid_line_match, nearest_grid_line_before, nearest_grid_line_after = get_nearest_grid_lines(transient)
+
+          print("Grid line matches exactly?: " .. tostring(grid_line_match))
+          print("Nearest before: " .. nearest_grid_line_before)
+          print("Nearest after: " .. nearest_grid_line_after)
+
+          if grid_line_match then
+
+            perfect_matches = perfect_matches + 1 -- Count instances where the input transient's position *perfectly* matches/equals (in samples) the 'before' grid_line.
+            combined_discrepancies = combined_discrepancies + 0 -- Being explicit here; not needed.
+
+          else
+
+            local before_dist = transient - nearest_grid_line_before
+            local after_dist = nearest_grid_line_after - transient
+            local closest_dist = math.min(before_dist, after_dist)
+
+            if closest_dist == before_dist then
+              closest_dist = closest_dist * -1 -- Mutate to a *negative* value to imply that the nearest grid line is *ahead* of the transient (e.g. like a lagging snare).
+              if worst_case_trans_lag > closest_dist then
+                worst_case_trans_lag = closest_dist -- Mutate worst_case_trans_lag to whatever 'worst' transient w/res to the grid_line; -ALWAYS NEGATIVE!
+              end
+            else -- Is the after_dist amount...
+              if worst_case_trans_ahead < closest_dist then
+                worst_case_trans_ahead = closest_dist -- Mutate worst_case_trans_ahead similarly; -ALWAYS POSITIVE!
+              end
+            end
+
+            combined_discrepancies = combined_discrepancies + closest_dist -- Update the 'combined discrepancies' value.
+
+          end
+
+          total_trans = total_trans + 1 -- Keep track of transients (i.e. transient markers) encountered. -----------------------
+
+        end
+
+      end
+
+      total_regions = total_regions + 1
+
+    end
+
+    return total_regions, total_trans, combined_discrepancies, perfect_matches, worst_case_trans_ahead, worst_case_trans_lag
 
   end
 
@@ -370,7 +439,7 @@ function factory () return function ()
         local thresh_dialog_result = thresh_dialog:run()
         if not thresh_dialog_result then return end
 
-        ignore_thresh_ms = erasure_result["ignore_thresh_ms"]
+        ignore_thresh_ms = thresh_dialog_result["ignore_thresh_ms"]
 
       end
 
@@ -380,7 +449,7 @@ function factory () return function ()
 
     local trans_mark_added_counter = 0 -- For keeping track of added markers.
     local trans_mark_not_added_counter = 0 -- For keeping track of non-added markers (due to 'positional conflict').
-    local region_counter = 0 -- Counter for number of selected regions processed.
+    local total_regions = 0 -- Counter for number of selected regions processed.
 
     -- Now convert the desired ignore_thresh_ms to samples:
     local ignore_thresh_samp = sample_rate * (ignore_thresh_ms / 1000) -- Convert to samples given the current project's SR.
@@ -458,7 +527,7 @@ function factory () return function ()
 
         end
 
-        region_counter = region_counter + 1 -- Count the region.
+        total_regions = total_regions + 1 -- Count the region.
 
       end
 
@@ -491,13 +560,13 @@ function factory () return function ()
 
         end
 
-        region_counter = region_counter + 1 -- Increase the region counter, once per region.
+        total_regions = total_regions + 1 -- Increase the region counter, once per region.
 
       end
 
     end
 
-    -- Introduce conditional popups, as always... -__________________-
+    -- Introduce conditional popups, as always... -__________________- :)
     if trans_mark_added_counter ~= 0 then
 
       LuaDialog.Message(
@@ -509,7 +578,7 @@ function factory () return function ()
           "the markers more accurately and consistently before\n" ..
           "proceeding to any alignment step.",
           trans_mark_added_counter,
-          region_counter,
+          total_regions,
           trans_mark_not_added_counter
         ),
         LuaDialog.MessageType.Info,
@@ -518,7 +587,7 @@ function factory () return function ()
 
     elseif trans_mark_added_counter == 0 and erasure_choice == "preserve" then
 
-      if region_counter > 1 then 
+      if total_regions > 1 then 
 
         LuaDialog.Message(
           "No transients needed!",
@@ -595,9 +664,7 @@ function factory () return function ()
     -- Initial checks:
     for region in sel.regions:regionlist ():iter () do
 
-      local lock_state = region:locked() and "Locked" or "Unlocked"
-
-      if lock_state == "Locked" then
+      if region:locked() then
         table.insert(locked_regions, region)
         some_region_locked = true
       end
@@ -609,69 +676,26 @@ function factory () return function ()
 
     end
 
-    -- Introduce some counters:
-    local perfect_matches = 0
-    local total_trans = 0
-    local region_counter = 0
-    local combined_discrepancies = 0
-    local worst_case_trans_ahead = 0
-    local worst_case_trans_lag = 0
+    -- Define our (6) get_trans_analysis returned items *outside* the next scope:
+    local total_regions = 0 -- Counter for total regions processed.
+    local total_trans = 0 -- Counter for total transient markers processed.
+
+    local combined_discrepancies = 0 -- The combined (i.e. added-to/subtracted-to) sample amount of trans-markers-to-grid-lines discepancies.
+
+    local perfect_matches = 0 -- How many perfect trans-markers-to-grid-lines alignments there are.
+    local worst_case_trans_ahead = 0 -- The furtherest ahead trans-marker w/res to its nearest grid-line.
+    local worst_case_trans_lag = 0 -- The furtherest behind trans-marker w/res to its nearest grid-line.
 
     if trans_exist then
 
-      for region in sel.regions:regionlist ():iter () do
-
-        if region:has_transients() then
-
-          local user_transients, ardour_transients = differentiate_transients(region) -- Get user_transients returned from our 'super cool' function. :)
-
-          --for i, transient in ipairs(user_transients) do ------------------------ Informative...
-            --print(i, transient)
-          --end
-
-          for _, transient in ipairs(user_transients) do
-
-            local grid_line_match, nearest_grid_line_before, nearest_grid_line_after = get_nearest_grid_lines(transient)
-
-            print("Grid line matches exactly?: " .. tostring(grid_line_match))
-            print("Nearest before: " .. nearest_grid_line_before)
-            print("Nearest after: " .. nearest_grid_line_after)
-
-            if grid_line_match then
-
-              perfect_matches = perfect_matches + 1 -- Count instances where the input transient's position *perfectly* matches/equals (in samples) the 'before' grid_line.
-              combined_discrepancies = combined_discrepancies + 0 -- Being explicit here; not needed.
-
-            else
-
-              local before_dist = transient - nearest_grid_line_before
-              local after_dist = nearest_grid_line_after - transient
-              local closest_dist = math.min(before_dist, after_dist)
-
-              if closest_dist == before_dist then
-                closest_dist = closest_dist * -1 -- Mutate to a *negative* value to imply that the nearest grid line is *ahead* of the transient (e.g. like a lagging snare).
-                if worst_case_trans_lag > closest_dist then
-                  worst_case_trans_lag = closest_dist -- Mutate worst_case_trans_lag to whatever 'worst' transient w/res to the grid_line; -ALWAYS NEGATIVE!
-                end
-              else -- Is the after_dist amount...
-                if worst_case_trans_ahead < closest_dist then
-                  worst_case_trans_ahead = closest_dist -- Mutate worst_case_trans_ahead similarly; -ALWAYS POSITIVE!
-                end
-              end
-
-              combined_discrepancies = combined_discrepancies + closest_dist -- Update the 'combined discrepancies' value.
-
-            end
-
-            total_trans = total_trans + 1 -- Keep track of transients (i.e. transient markers) encountered.
-
-          end
-
-        end
-
-        region_counter = region_counter + 1
-
-      end
+      --local sel = Editor:get_selection() -- Defined at top of script.
+      total_regions,
+      total_trans,
+      combined_discrepancies,
+      perfect_matches,
+      worst_case_trans_ahead,
+      worst_case_trans_lag =
+        get_trans_analysis(sel.regions:regionlist()) -- Give it the *current selection*, which is fine in this case.
 
     else -- No transient markers were detected for the selected regions...
 
@@ -704,7 +728,7 @@ function factory () return function ()
 
     if global_misalignment_round > 1 or global_misalignment_round < -1 then -- Skip if they wouldn't move at all.
 
-      local lock_option = "irrelevant"
+      local lock_option = ""
 
       if some_region_locked then
 
@@ -796,6 +820,8 @@ function factory () return function ()
             "lines was %s %.2f ms (%d sample(s)).\n" ..
             "The selection has now been %s by\n" ..
             "%.2f ms (%d sample(s)) to counteract this.\n\n" ..
+            "• Number of transient markers analyzed: %d\n" ..
+            "• Number of perfect, transient-to-grid-line alignments: %d\n\n" ..
             "• Current worst-case ahead transient: %.2f ms (%d samples)\n" ..
             "• Current worst-case lagging transient: %.2f ms (%d samples)\n\n" ..
             "• Number of repositioned/selected regions: %d",
@@ -805,11 +831,13 @@ function factory () return function ()
             lag_ahead_text2,
             global_misalignment_ms_inv,
             global_misalignment_inv,
+            total_trans,
+            perfect_matches,
             worst_case_trans_ahead_new_ms,
             worst_case_trans_ahead_new,
             worst_case_trans_lag_new_ms,
             worst_case_trans_lag_new,
-            region_counter
+            total_regions
           ),
           LuaDialog.MessageType.Info,
           LuaDialog.ButtonType.Close
