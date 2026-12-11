@@ -10,6 +10,24 @@ ardour {
 
 function factory () return function ()
 
+  ----------------------------------------------------------------
+  ----------------------------------------------------------------
+  -------------- Define User Settings and Defaults ---------------
+  ----------------------------------------------------------------
+  ----------------------------------------------------------------
+
+  -- This list here should ultimately contain ALL user-definable values/defaults/settings.
+
+  -- Mark Transients related:
+
+  -- Establish a length of time where if a detected trans. marker is this close to an existing one, we won't create one there.  
+  -- Also, note that we later convert this to samples and utilize "ignore_thresh_samp" instead:
+  local ignore_thresh_ms = 50 -- Value in ms.
+
+  -- Other:
+
+  local near_perf_match_thresh = 0.1 -- Not used yet; a value in ms.
+
   ----------------------------------------------------------------------------
   -------------- Initial Checks and Establish Global Functions ---------------
   ----------------------------------------------------------------------------
@@ -99,7 +117,7 @@ function factory () return function ()
   end
 
   -- A function to take a transient marker (-which here is just a timeline location in *"absolute"* samples) and
-  -- return the nearest two grid lines, as defined by whatever grid the user has activated in the DAW/editor currently:
+  -- return the nearest two grid lines, *as defined by whatever grid the user has activated in the DAW/editor currently*:
   local function get_nearest_grid_lines (transient)
 
     local bar_mod = grid_divisions == -1 and 1 or 0
@@ -129,7 +147,7 @@ function factory () return function ()
 
       if grid_line == transient then -- Will likely be more common *after* a 'global' (-or esp. a 'granular') alignment operation has taken place.
         grid_line_match = true
-        nearest_grid_line_before = grid_line -- Not techincally 'before', but I'd rather return something not nil.
+        nearest_grid_line_before = grid_line -- Not techincally 'before', but I'd rather return something that's not nil.
       elseif grid_line <= transient then
         nearest_grid_line_before = grid_line -- Keep mutating this until the last, closest (before) grid_line...
       else
@@ -379,16 +397,12 @@ function factory () return function ()
 
     ---------------------- Need to wrap in a rev command!
 
+    -- NOTE:
     -- Ideally, all of this would instead include the logic and settings that the "Rhythm Ferret" uses.(!)
-    -- However, for simplicity and lack of needing to submit a PR for TransientDetector bindings,
+    -- However, for simplicity and lack of needing to submit a PR for TransientDetector bindings (etc.?),
     -- this basic logic will do (as inspired by Robin's "_region_transients.lua" snippet):
-    local sel = Editor:get_selection ()
 
     local erasure_choice = "irrelevant" -- Soon mutated to something other than "irrelevant" *if* at least one transient marker is seen.
-
-    -- Establish a length of time where if a detected trans. marker is this close to an existing one, we won't create one there.
-    -- Will potentially mutate soon, and convert to samples later:
-    local ignore_thresh_ms = 50 -- Default.
 
     -- Step #1 is to deal with ALL current, *user-defined* transient markers, otherwise region:transients()
     -- will return *those* locations as well, and we'll end-up creating duplicate markers at those locations...
@@ -414,7 +428,7 @@ function factory () return function ()
           },
           { type = "label", title = ""}, -- Spacer. -----------------------
           { type = "label", title = "Also, please choose a ms amount to prevent too-close transients from being added:"},
-          { type = "number", key = "ignore_thresh_ms", title = "Threshold in ms",  min = 0, max = 5000, step = 1, digits = 0, default = 50 }
+          { type = "number", key = "ignore_thresh_ms", title = "Threshold in ms",  min = 0, max = 5000, step = 1, digits = 0, default = ignore_thresh_ms }
           }
         )
 
@@ -432,7 +446,7 @@ function factory () return function ()
           "Threshold Option",
           {
             { type = "label", title = "Please choose a ms amount to prevent too-close transients from being added:"},
-            { type = "number", key = "ignore_thresh_ms", title = "Threshold in ms",  min = 0, max = 5000, step = 1, digits = 0, default = 50 }
+            { type = "number", key = "ignore_thresh_ms", title = "Threshold in ms",  min = 0, max = 5000, step = 1, digits = 0, default = ignore_thresh_ms }
           }
         )
 
@@ -462,7 +476,8 @@ function factory () return function ()
           -- Do nothing (except count it below); -the user wants it entirely preserved!
         else
 
-          local user_transients, ardour_transients = differentiate_transients(region) -- Differentiates the transients (user (i.e. marks) vs detected ones) on this region.
+          -- Call our function that differentiates the transients (i.e. user (i.e. marks) vs detected ones) on this region:
+          local user_transients, ardour_transients = differentiate_transients(region)
 
           -- Subsequent loop to add *new* markers, and ONLY ones not 'too' close to any other ones logged:
           for _, proposed_transient in ipairs(ardour_transients) do
@@ -656,7 +671,6 @@ function factory () return function ()
 
   if option == "align_globally" then
 
-    local sel = Editor:get_selection()
     local trans_exist = false
     local locked_regions = {}
     local some_region_locked = false
@@ -688,7 +702,6 @@ function factory () return function ()
 
     if trans_exist then
 
-      --local sel = Editor:get_selection() -- Defined at top of script.
       total_regions,
       total_trans,
       combined_discrepancies,
@@ -741,7 +754,7 @@ function factory () return function ()
             key = "lock_options",
             title = "Options",
             values = {
-            ["1: Yes, unlock all locked regions, but lock them again when done"] = "unlock_lock",
+            ["1: Yes, unlock all locked regions, but lock them again when done"] = "unlock_lock", -----------------
             ["2: Yes, unlock all regions and leave them unlocked"] = "unlock"
             --["Option 3 - No, leave locked regions exactly where they are"] = "leave_locked"
             }
@@ -914,7 +927,6 @@ function factory () return function ()
 
   if option == "clear_all" then
 
-    local sel = Editor:get_selection ()
     local trans_exist = false
 
     for region in sel.regions:regionlist ():iter () do
