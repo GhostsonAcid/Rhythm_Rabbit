@@ -869,9 +869,9 @@ function factory () return function ()
             key = "lock_options",
             title = "Options",
             values = {
-            ["1: Yes, unlock all locked regions, but lock them again when done"] = "unlock_lock", -----------------
-            ["2: Yes, unlock all regions and leave them unlocked"] = "unlock"
-            --["Option 3 - No, leave locked regions exactly where they are"] = "leave_locked"
+            ["1: Yes, unlock all locked regions, but lock them again when done"] = "unlock_lock",
+            ["2: Yes, but re-lock ALL regions when done"] = "unlock_lock_all",
+            ["3: Yes, unlock all regions and leave them unlocked"] = "unlock"
             }
           },
           { type = "label", title = "Press \"Close\" to abandon alignment and return to the main window." },
@@ -880,22 +880,20 @@ function factory () return function ()
         )
   
         local lock_result = lock_dialog:run()
-        if not lock_result then return end -- Close/stop if the user hits cancel!
+        if not lock_result then goto show_main_dialog end
   
         lock_option = tostring(lock_result["lock_options"])
 
       end
 
       -- Unlock locked regions:
-      if lock_option == "unlock_lock" or lock_option == "unlock" then
+      if lock_option == "unlock_lock" or lock_option == "unlock_lock_all" or lock_option == "unlock" then
         for _, region in ipairs(locked_regions_table) do
           region:set_locked(false)
         end
       end
 
       local failed_region = false
-
-
 
       -- 'CORE OPERATION' HERE:
       -- Now change all of the selected regions' positions by the exact same amount:
@@ -936,9 +934,13 @@ function factory () return function ()
       else
       --]]
 
-      -- Now re-lock the originally-locked ones, if desired by the user:
+      -- Now re-lock regions whatever accordingly:
       if lock_option == "unlock_lock" then
-        for _, region in ipairs(locked_regions_table) do
+        for _, region in ipairs(locked_regions_table) do -- Re-lock just formerly-locked regions...
+          region:set_locked(true)
+        end
+      elseif lock_option == "unlock_lock_all" then
+        for region in sel.regions:regionlist ():iter () do -- Re-lock/lock ALL selected regions...
           region:set_locked(true)
         end
       end
@@ -1050,6 +1052,30 @@ function factory () return function ()
   --------------------------------------------------------------------------------------------------------------------------------------------
 
   if option == "split_into_regions" then
+
+    local some_region_has_mult_trans = false -- Need to detect if any selected region has multiple transient markers on it.
+
+    -- Initial checks:
+    for region in sel.regions:regionlist ():iter () do
+
+      local user_transients, ardour_transients = differentiate_transients(region)
+
+      if #user_transients > 1 then
+        some_region_has_mult_trans = true
+      end
+
+      if region:locked() then
+        table.insert(locked_regions_table, region)
+        some_region_locked = true
+        locked_regions = locked_regions + 1
+      end
+
+      if region:has_transients() then
+        trans_exist = true -- Only need one, but won't break loop now, for locked_regions_table, etc...
+      end
+
+    end
+
   end
 
   ------------------------------------------------------------------------------------------------------------------------------------------
@@ -1059,6 +1085,107 @@ function factory () return function ()
   ------------------------------------------------------------------------------------------------------------------------------------------
 
   if option == "align_trans" then
+
+    local some_region_has_mult_trans = false -- Need to detect if any selected region has multiple transient markers on it.
+    local all_have_trans = true -- Check if all regions have transients; if not, we will ask to make a new selection!(?)
+    local some_region_locked = false
+    local locked_regions_table = {}
+    local locked_regions = 0 -- Counter.
+
+    -- Initial checks:
+    for region in sel.regions:regionlist ():iter () do
+
+      local user_transients, ardour_transients = differentiate_transients(region)
+
+      if #user_transients > 1 then
+        some_region_has_mult_trans = true
+      end
+
+      if region:locked() then
+        table.insert(locked_regions_table, region)
+        some_region_locked = true
+        locked_regions = locked_regions + 1
+      end
+
+      if not region:has_transients() then
+        all_have_trans = false -- Only need one, but won't break loop now, for locked_regions_table, etc...
+      end
+
+    end
+
+    local align_option = "irrelevant"
+
+    if some_region_has_mult_trans then
+
+      local align_dialog = LuaDialog.Dialog(
+        "Multiple transient markers on region(s)!",
+        {
+        { type = "label", title = "One or more regions in your selection have more than one transient marker." },
+        { type = "label", title = "How would you like these regions to be handled?" },
+        { type = "dropdown",
+          key = "align_options",
+          title = "Options",
+          values = {
+          ["1: Use ALL of the region's transient markers to 'globally align' it to the grid lines"] = "align_global",
+          ["2: Use the earliest transient marker as the alignment reference"] = "align_early",
+          ["2: Use the latest transient marker as the alignment reference"] = "align_late"
+          }
+        },
+        { type = "label", title = "Note that this editing step will NEVER split-up any region." },
+        { type = "label", title = " " } -- Spacer ---------------------------
+        { type = "label", title = "Press \"Close\" to abandon alignment and return to the main window." },
+        { type = "label", title = " " } -- Spacer ---------------------------
+        }
+      )
+
+      local align_result = align_dialog:run()
+      if not align_result then goto show_main_dialog end
+
+      align_option = tostring(align_result["align_options"])
+
+    end
+
+    local lock_option = "irrelevant"
+
+    -- Too annoying to bombard with yet ANOTHER popup??? o___o -___- :
+    if some_region_locked then
+
+      local lock_dialog = LuaDialog.Dialog(
+        "Region(s) locked in place!",
+        {
+        { type = "label", title = "One or more regions in your selection are in a locked state." },
+        { type = "label", title = "Would you like to unlock them so they can be repositioned?" },
+        { type = "dropdown",
+          key = "lock_options",
+          title = "Options",
+          values = {
+          ["1: Yes, unlock all locked regions, but lock them again when done"] = "unlock_lock",
+          ["2: Yes, but re-lock ALL regions when done"] = "unlock_lock_all",
+          ["3: Yes, unlock all regions and leave them unlocked"] = "unlock"
+          }
+        },
+        { type = "label", title = "Press \"Close\" to abandon alignment and return to the main window." },
+        { type = "label", title = " " } -- Spacer ---------------------------
+        }
+      )
+
+      local lock_result = lock_dialog:run()
+      if not lock_result then goto show_main_dialog end
+
+      lock_option = tostring(lock_result["lock_options"])
+
+    end
+
+    -- Unlock locked regions:
+    if lock_option == "unlock_lock" or lock_option == "unlock_lock_all" or lock_option == "unlock" then
+      for _, region in ipairs(locked_regions_table) do
+        region:set_locked(false)
+      end
+    end
+
+
+
+
   end
 
   -----------------------------------------------------------------------------------------------------------------------------------------------
