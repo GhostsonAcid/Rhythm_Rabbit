@@ -263,8 +263,6 @@ function factory () return function ()
 
   end
 
-
-
   --------------------------------------------------
   -------------- Manifest Main Popup ---------------
   --------------------------------------------------
@@ -285,19 +283,14 @@ function factory () return function ()
       ["Option 4: Split Into Regions"] = "split_into_regions", -- 
       ["Option 5: Granular Alignment"] = "gran_align", -- 
       ["Option 6: Overlap and Crossfade"] = "overlap_and_cross", -- This should also *'amend'/alter* existing overlaps? Hmm...
-      ["Option 7: Clear All Transient Markers"] = "clear_all",
-      ["Workflow Recommendations, Etc."] = "help"
-      },
-      { type = "heading", title = "Descriptions:\n" },
-      { type = "label", title = "• Option 1 lets you detect and mark transients onto the selected region(s)." },
-      { type = "label", title = "• Option 2 will calculate how far 'off' all of the selected regions are\n" ..
-      "from the tempo map's ideal, and then shift them all, collectively, to acheive the most aligned result." },
-      { type = "label", title = "• Option 3 lets you split the selection at a specified amount before each transient." },
-      { type = "label", title = "• Option 4 aligns the selected regions to the tempo map according to their\n" ..
-      "transient markers, and by a specified 'stength' amount (0-100%)" },
-      { type = "label", title = "• Option 5 creates and/or amends crossfade lengths and types between selected regions." },
+      ["Option 7: Manage Sync Positions"] = "man_sync_pos", ------------------------------
+      ["Option 8: Clear All Transient Markers"] = "clear_all",
+      ["Option Descriptions, Etc."] = "info"
+      }
     },
-
+    { type = "label", title = "" },
+    { type = "label", title = "For descriptions of each option, as well as workflow recommendations," },
+    { type = "label", title = "please select \"Option Descriptions\" from the drop-down menu." }
     }
   )
 
@@ -305,104 +298,6 @@ function factory () return function ()
   if not main_popup_result then return end
 
   local main_editing_option = tostring(main_popup_result["editing_option"])
-
-  ------------------------------------------------
-  -------------- Development Notes ---------------
-  ------------------------------------------------
-
-  --[[----------- Possible User-specified Variables --------------
-
-  -- 'threshold' amount (-however it's used by Rhythm Ferret).
-  -- 'sensitivity' amount (-however it's used by Rhythm Ferret).
-
-  -- For 'global' alignment, I think nothing? -Any further adjustments should be done via *nudging*.(!)
-      -- Would simply move the region (or regions(???)) and then report by how much (e.g. present some kiond of analysis).
-
-  -- 'split_before' amount (-ms to split *before* each transient marker, to absolutely ensure no split through a transient itself(!)).
-
-  -- 'alignment_factor' amount (-from 0 to 1 (0-100%)).
-
-  -- 'overlap_amount' (-ms amount to overlap and cross-fade regions by).
-  -- 'fade_distance_from_trans' (-a guaranteed ms amount (i.e. 'buffer'/space) from the end of a crossfade to a transient marker).
-      -- Ideally this matches the "split_before" ms amount!
-  -- 'crossfade_type' (-the shape type to be used).
-      -- We'd *always* lengthen/adjust the *latter* region's start accordingly.(?)
-      -- Why? -To not end-up with potential *double-transients* in some potential cases...
-      -- E.G. you could easily lengthen a region (at its end), then end-up with
-      -- a transient at that region's end, and then immediately a repeat
-      -- of that exact transient at the beginning of the next region. -Not good! -MUST avoid!!! :O
-
-
-  -------------- *Current* Ardour Workflow --------------
-
-  -- 1. Use Rhythm Ferret to detect transients until satisfied with the result.
-  -- 2. Use Rhythm Ferret to split into regions at *exactly* those detection points.
-  -- 3. RMB -> Selected Regions -> Position -> Snap Position to Grid
-  -- 4. Manually edit the rest (i.e. region-lengths, overlaps, and fades).
-
-  -- Clearly, therefore, the most pressing (i.e. needed (i.e. greatly desired)) aspect here is
-  -- the ability to automatically overlap and fade between selected regions.
-
-  -- And then second, but just for me personally, a kind of 'global alignment' feature is desireable
-  -- (but of course not critical), as the original timing from what I heard on headphones to what was
-  -- actually being recorded in Audacity (o___o) is of course lost/completely unknown to me at this point.
-  -- -Who knows how much latency there was, if any? -Etc...
-
-  -- But then, 
-
-
-  -------------- Differences in Workflow compared to Ardour's current, built-in Abilities --------------
-
-  -- Trying to justify here why I should continue making this script...
-  -- (I mean, if there's 'too' few differences, and the benefits won't be that obvious, then why do it?)
-
-  -- 1. Transient markers are *persistent* here, and this is the most important difference.
-      -- This allows for further transient-to-grid alignment operations in the future, *without re-determination of transients.*
-      -- Thus, if you've already manually, painstakingly edited the existing transients markers, they will remain.
-      -- Ensures crossfades remain at whatever specified (or updated) 'distance' from given transients.
-  -- 2. Transient markers do NOT necessarily imply region split locations.
-      -- Again, this...
-  -- 3. 'Transient Analysis' is a convenient tool for checking overall transient 'tightness' from song-to-song or part-to-part.
-
-
-  -------------- Other Ideas/Notes --------------
-
-  1. You could have a persisent .tsv(?) log, one per project OR snapshot(???) to keep track of ORIGINAL split-region positions.
-    - Might be useful if you aligned to 100% (from original positions), say, did a bunch
-      of other editing, *then* decided you'd like to hear what 90%, etc., sound like.
-    - Setting back to 0% aligned (i.e. original positions) would require either:
-      A: Keeping crossfades and overlaps but setting them to *linear* ('cause the sound will/should(?) be identical).
-      B: Remove overlaps and disable all relevant fades (-less appealing).
-    - How to deal with situations though where additional, *MANUAL* alignment of regions (here or there) was made?
-      In those situations, you then have a mix of manual edits and auto-aligned ones... Hmm.....
-      - After awhile, I think I came up with a solution for this: Firstly, upon additional uses of the 'Align Transients' option,
-        scan for any discrepancies between where our script *expects* regions to be (based on logged tsv info) and where they
-        *actually* are.  If any regions DO have a positional discrepancy, offer a drop-down menu to choose between:
-        A: Preserve the exact positions of ONLY the manually adjusted regions.
-        B: Reposition ALL regions based on the new strength setting.
-        ...-Seems totally reasonable, as manual-positioning implies you've positioned a TM/region more-or-less *exactly* where you want it.
-    - Actually, what about *FULL* restoration (of un-split regions)? Hmm... -Seems lame. -Let the user do that if they want to,
-      -copy full takes into another playlist beforehand... -Actually, this script could do that, maybe (-see #2). :)
-
-  2. Ask the user if they'd like to copy un-split (pref. globally-aligned) regions into another playlist before splitting?
-    - Could get messy fast... Although, you could name the playlist something 'Original Drums/Perc' or something, then just reuse
-      one of more regions are backed-up. -DIFFICULT TO IMPLEMENT! -NOT REALLY WORTH IT (-for me personally)?
-
-
-
-
-        -- Get transient position; already exists in absolute samples!
-  -- Get discrepancy to nearest grid line.
-  -- Move region's position by discrepancy * strength!
-  -- Analyze selection afterwards and report.
-  
-  -- Hmm...
-  -- Could externally log and recall *original positions* and restore those???
-  --local grid_line_match, nearest_grid_line_before, nearest_grid_line_after = get_nearest_grid_lines(transient)
-
-
-
-  -----------------------------------------------------]]
 
   --------------------------------------------------------------------------------------------------------------------------------------------
   --------------------------------------------------------------------------------------------------------------------------------------------
@@ -1229,7 +1124,7 @@ function factory () return function ()
           }
         },
         { type = "label", title = "Note that this editing step will NEVER split-up any region." },
-        { type = "label", title = " " } -- Spacer ---------------------------
+        { type = "label", title = " " }, -- Spacer ---------------------------
         { type = "label", title = "Press \"Close\" to abandon alignment and return to the main window." },
         { type = "label", title = " " } -- Spacer ---------------------------
         }
@@ -1416,48 +1311,178 @@ function factory () return function ()
   ----------------------------------------------------------------------------------------------------------------------------------------------
   ----------------------------------------------------------------------------------------------------------------------------------------------
 
-  if main_editing_option == "help" then
+  if main_editing_option == "info" then
 
-    -- Copied from AudioClipboard, obviously...
-    -- Will update later!
-    local part1 =
-      "                    How to use AudioClipboard:\n\n" ..
-      "         Step 1: Select mono and/or stereo audio regions that you would like to copy, and then use the \"Copy Regions\" " ..
-      " function.\n\n         Step 2: In the project snapshot you would like to paste into, select an audio track and use the " ..
-      "\"Pre-Paste Files\" function.  This step ensures that all of the necessary audio source files are embedded or imported " ..
-      "into the current session as required. (-TIP: Always use \"View File List\" before pre-pasting to ensure proper file usage, " ..
-      "and consider using the \"Manually Select Files to Use\" feature to redirect pasted regions to different/better sources!)\n\n" ..
-      "         Step 3: Select the audio track you wish to paste onto and use the \"Paste Regions\" function.  --> Click OK and watch " ..
-      "your regions appear! ~Done!\n\n\n" ..
-      "                              ⚠ WARNING:\n\n" ..
-      "         Due to the way in which sources and regions are handled via this script, if \"Move relevant automation when " ..
-      "audio regions are moved\" (-under Preferences > Editor) is turned ON during a use of Pre-Paste or Paste into an area with " ..
-      "ANY automation on the track (e.g. fader, pan, plugin, etc.), repeated sliding and ultimately destruction of original automation " ..
-      "curves will occur. Therefore, if you MUST leave that setting on but want to avoid this destruction, then simply paste your " ..
-      "regions onto an empty, throwaway track, and then just move them on from there."
-  
-    LuaDialog.Message("Instructions (1 of 2)", part1, LuaDialog.MessageType.Info, LuaDialog.ButtonType.Close):run()
-  
-    local part2 =
-      "                             How This Script Works:\n\n" ..
-      "         In short, AudioClipboard works by externally logging all relevant and available data for the copied regions into " ..
-      "a file called \"AudioClipboard.tsv\" in a temporary folder offered by your computer.  Then, during Pre-Paste, it scans for " ..
-      "already-present, usable sources, creates a local Region ID Cache (-another, more permanent .tsv file), and ultimately imports" ..
-      "/embeds the remaining sources needed for successful pasting.  And finally, during Pasting, it then clones new audio regions " ..
-      "into existence via IDs provided by the local cache, and utilizes the data in AudioClipboard.tsv to apply all of the saved, " ..
-      "original traits to the clones to recreate the copied regions accordingly.\n\n" ..
-      "                                    Other Notes:\n\n" ..
-      "         Please be aware that currently AudioClipboard does NOT copy/paste original region transient markers, region cue markers, " ..
-      "or ANY 'RegionFX'/'Region Effects' used, the latter being a completely new feature to Ardour 9.  Hopefully in the future I will " ..
-      "address this!\n\n" ..
-      "         This script can be used in conjunction with Ardour's built-in track-template-creator (-right-click on an audio mixer " ..
-      "strip's name, then use \"Save As Template...\") to achieve full track and region duplication from one session/snapshot into another.\n\n" ..
-      "         Also, if you experience any bugs with this script, please submit an \"Issue\" on the GitHub page for AudioClipboard, and/or " ..
-      "post about it on the Ardour forum and link @GhostsonAcid in your comment, and I will try to address it. ~Thank you and enjoy!"
+    local info_dialog = LuaDialog.Dialog(
+      "Option Descriptions, Etc.",
+      {
+      { type = "label", title = "What would you like to learn about?" },
+      { type = "dropdown",
+        key = "info_options",
+        title = "Options",
+        values = {
+        ["Option 1: What is Rhythm Rabbit, and why should I use it?"] = "what_is",
+        ["Option 2: All editing options"] = "edit_options",
+        ["Option 3: Other information"] = "other_info"
+        }
+      },
+      { type = "label", title = "Press \"Close\" to abandon alignment and return to the main window." },
+      { type = "label", title = " " } -- Spacer ---------------------------
+      }
+    )
 
-    LuaDialog.Message("Etc. (2 of 2)", part2, LuaDialog.MessageType.Info, LuaDialog.ButtonType.Close):run()
-    goto show_main_dialog
+    local info_result = info_dialog:run()
+    if not info_result then goto show_main_dialog end
+
+    local info_option = tostring(info_result["info_options"])
+
+    if info_option == "what_is" then
+
+      local part1 =
+        "                    What is Rhythm Rabbit?\n\n" ..
+        "       \"Rhythm Rabbit\" is a tool for editing recorded drums or percussion (-not midi) in Ardour.  " ..
+        "Namely, it aides in the better alignment of percussive elements to the existing tempo map of a project.  " ..
+        "This script does that by giving you various individual editing tools (i.e. \"Options\") " ..
+        "that you can use in sequence, or in whichever order best suits your material and/or workflow.  " ..
+        "Detailed descriptions of each available editing option can (and should) be read by returning to the " ..
+        "main 'Info' popup, and selecting \"Option 2: All editing options\".\n\n" ..
+        "     Currently, what built-in tools does Ardour have for the same purpose?\n\n" ..
+        "       As of the end of 2026, Ardour (v9) includes a built-in tool called \"Rhythm Ferret\" " ..
+        "(-originally a pun on Pro Tools' \"Beat Detective\") which is intended for the same purpose, " .. ------- Tools's?
+        "as well as basic, region-alignment functionalities such as Region -> Position -> Snap Position to Grid. " ..
+        "Rhythm Ferret, however, is still not entirely finished, and therefore lacking certain features.\n\n" ..
+        "     Why should I use Rhythm Rabbit instead of Rhythm Ferret (etc.)?\n\n" ..
+        "     In a nutshell, because this script is better at handling the drum-editing process (imho). :P  However, it " .. -- Not sure about this yet. :)
+        "should be noted that I consider Rhythm Rabbit not a 'competitor' of Rhythm Ferret (etc.), but as " ..
+        "a kind of 'playground' for working with recorded drums, where I do hope that one day many of the editing ideas " ..
+        "used here can be implemented into Ardour's Rhythm Ferret (etc.) directly, or at least inspire its continued " ..
+        "development.\n       The #1 'selling point' here is that, with Rhythm Rabbit, transient markers (and sync positions) are *persistent*. " ..
+        "This means that once you've manually (and painstakingly) positioned markers accordingly, they can still be used to adjust alignment to the grid later on.  " .. -- As well as ensure crossfades lengths? -What else?
+        "Related, Rhythm Rabbit stores information about region edits so that you can easily restore the original timing if desired."
+
+      LuaDialog.Message("Instructions (1 of 2)", part1, LuaDialog.MessageType.Info, LuaDialog.ButtonType.Close):run()
+    
+      local part2 =
+        "                           "
+
+      LuaDialog.Message("Etc. (2 of 2)", part2, LuaDialog.MessageType.Info, LuaDialog.ButtonType.Close):run()
+      goto show_main_dialog
+
+    end
 
   end
 
+      --{ type = "label", title = "• Option 1 lets you detect and mark transients onto the selected region(s)." },
+      --{ type = "label", title = "• Option 2 will calculate how far 'off' all of the selected regions are" },
+      --{ type = "label", title = "from the tempo map's ideal, and then shift them all, collectively," },
+      --{ type = "label", title = "to acheive the most aligned result." },
+      --{ type = "label", title = "• Option 3 lets you split the selection at a specified amount before each transient." },
+      --{ type = "label", title = "• Option 4 aligns the selected regions to the tempo map according to their" },
+      --{ type = "label", title = "transient markers, and by a specified 'stength' amount (0-100%)." },
+      --{ type = "label", title = "• Option 5 creates and/or amends crossfade lengths and types between selected regions." }
+
 end end
+
+  ------------------------------------------------
+  -------------- Development Notes ---------------
+  ------------------------------------------------
+
+  --[[----------- Possible User-specified Variables --------------
+
+  -- 'threshold' amount (-however it's used by Rhythm Ferret).
+  -- 'sensitivity' amount (-however it's used by Rhythm Ferret).
+
+  -- For 'global' alignment, I think nothing? -Any further adjustments should be done via *nudging*.(!)
+      -- Would simply move the region (or regions(???)) and then report by how much (e.g. present some kiond of analysis).
+
+  -- 'split_before' amount (-ms to split *before* each transient marker, to absolutely ensure no split through a transient itself(!)).
+
+  -- 'alignment_factor' amount (-from 0 to 1 (0-100%)).
+
+  -- 'overlap_amount' (-ms amount to overlap and cross-fade regions by).
+  -- 'fade_distance_from_trans' (-a guaranteed ms amount (i.e. 'buffer'/space) from the end of a crossfade to a transient marker).
+      -- Ideally this matches the "split_before" ms amount!
+  -- 'crossfade_type' (-the shape type to be used).
+      -- We'd *always* lengthen/adjust the *latter* region's start accordingly.(?)
+      -- Why? -To not end-up with potential *double-transients* in some potential cases...
+      -- E.G. you could easily lengthen a region (at its end), then end-up with
+      -- a transient at that region's end, and then immediately a repeat
+      -- of that exact transient at the beginning of the next region. -Not good! -MUST avoid!!! :O
+
+
+  -------------- *Current* Ardour Workflow --------------
+
+  -- 1. Use Rhythm Ferret to detect transients until satisfied with the result.
+  -- 2. Use Rhythm Ferret to split into regions at *exactly* those detection points.
+  -- 3. RMB -> Selected Regions -> Position -> Snap Position to Grid
+  -- 4. Manually edit the rest (i.e. region-lengths, overlaps, and fades).
+
+  -- Clearly, therefore, the most pressing (i.e. needed (i.e. greatly desired)) aspect here is
+  -- the ability to automatically overlap and fade between selected regions.
+
+  -- And then second, but just for me personally, a kind of 'global alignment' feature is desireable
+  -- (but of course not critical), as the original timing from what I heard on headphones to what was
+  -- actually being recorded in Audacity (o___o) is of course lost/completely unknown to me at this point.
+  -- -Who knows how much latency there was, if any? -Etc...
+
+  -- But then, 
+
+
+  -------------- Differences in Workflow compared to Ardour's current, built-in Abilities --------------
+
+  -- Trying to justify here why I should continue making this script...
+  -- (I mean, if there's 'too' few differences, and the benefits won't be that obvious, then why do it?)
+
+  -- 1. Transient markers are *persistent* here, and this is the most important difference.
+      -- This allows for further transient-to-grid alignment operations in the future, *without re-determination of transients.*
+      -- Thus, if you've already manually, painstakingly edited the existing transients markers, they will remain.
+      -- Ensures crossfades remain at whatever specified (or updated) 'distance' from given transients.
+  -- 2. Transient markers do NOT necessarily imply region split locations.
+      -- Again, this...
+  -- 3. 'Transient Analysis' is a convenient tool for checking overall transient 'tightness' from song-to-song or part-to-part.
+
+
+  -------------- Other Ideas/Notes --------------
+
+  1. You could have a persisent .tsv(?) log, one per project OR snapshot(???) to keep track of ORIGINAL split-region positions.
+    - Might be useful if you aligned to 100% (from original positions), say, did a bunch
+      of other editing, *then* decided you'd like to hear what 90%, etc., sound like.
+    - Setting back to 0% aligned (i.e. original positions) would require either:
+      A: Keeping crossfades and overlaps but setting them to *linear* ('cause the sound will/should(?) be identical).
+      B: Remove overlaps and disable all relevant fades. (-Less appealing.)
+    - How to deal with situations though where additional, *MANUAL* alignment of regions (here or there) were made?
+      In those situations, you then have a mix of manual edits and auto-aligned ones... Hmm.....
+      - After awhile, I think I came up with a relatively "simple"/'straightforward' solution for this: Firstly, upon additional
+        uses of the 'Align Transients' option, scan for any discrepancies between where our script *expects* regions to be (based
+        on logged tsv info) and where they *actually* are.  If any regions DO have a positional discrepancy, offer a drop-down
+        menu to choose between:
+        A: Preserve the exact positions of ONLY the manually adjusted regions.
+        B: Reposition ALL regions based on the new strength setting.
+        ...-Seems reasonable, as manual-positioning implies you've positioned a TM/region more-or-less *exactly* where you want it.
+        ... However, something else just occurred to me... What about when the tempo map itself has been altered (e.g. ramps)?
+        Won't it look like (to our script) manual positioning has taken place for those?  Then option A^ up there is kinda pointless.
+        In this you'd want to use B^. ..........
+    - But now here's something interesting I learned tonight (2026-12-11): apparently you can essentially toggle an audio region
+      into following *"BeatTime"*, by feeding set_position() the 'musical/beat-time location' instead of samples. -You just convert it
+      first.  (-Look for the distinct, musical-notes icon that appears on a region like this.) (UPDATE: As of 12-12, Robin added
+      "set_position_time_domain" & "time_domain" to the exposed bindings. -Even easier to toggle now!) And then all of a sudden that
+      region will remain synced to the grid/tempo-map automatically!(!!!!) This is very cool and handy here indeed.  And this is now
+      where "Sync Positions" enter the 'conversation'... -Hopefully once Paul or Robin addresses a major sync positions bug I discovered
+      tonight (-don't work for a grid with multiple tempos), this script should be able to utilze them in potentially the following ways:
+      1. For any (split) region with a single (visible) TM, put a sync position (SP) at that exact place as well.
+      2. For any region with multiple transients, apply an SP at the first transient, or ask the user where to place?
+        ... -These first two could be their own main editing Option???
+      3. Incorporate an editing option (or part of an option) to lock/unlock the sync positions. 'Option N: Sync Position Management'
+      4. ?
+
+    - Actually, what about *FULL* restoration (of un-split regions)? Hmm... -Seems lame. -Let the user do that if they want to,
+      -copy full takes into another playlist beforehand... -Actually, this script could do that, maybe (-see #2). :)
+
+  2. Ask the user if they'd like to copy un-split (pref. globally-aligned) regions into another playlist before splitting?
+    - Could get messy fast... Although, you could name the playlist something 'Original Drums/Perc' or something, then just reuse
+      one of more regions are backed-up. -DIFFICULT TO IMPLEMENT! -NOT REALLY WORTH IT (-for me personally)?
+
+
+
+
+  -----------------------------------------------------]]
