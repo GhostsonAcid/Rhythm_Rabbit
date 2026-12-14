@@ -289,7 +289,7 @@ function factory () return function ()
       key = "editing_option",
       title = "Options",
       values = { -- Some might need additional spaces, FYI: ------------------
-      ["Option 1: Analyze Transients"] = "analyze_trans",
+      ["Operation 1: Analyze Transients"] = "analyze_trans",
       ["Option 2: Mark Transients"] = "mark_trans", -- Mark, then do manual checking & editing of markers, almost certainly.
                                                     -- Absolutely remind the user to then *MANUALLY CORRECT/EDIT THEM*!
       -- ["Option 3: Mark Sync Position(s)"] = "mark_sync", -----------
@@ -301,20 +301,22 @@ function factory () return function ()
                                                                      -- 4: Adding SPs!
                                                                      -- 5: Adjusting Transparency & Layering (based on user-input).
       ["Option 5: Adjust Alignment"] = "split_trans", -- Now with NO effect upon crossfades and region trimming???
-                                                      -- Or, could we PRESERVE the absolute sample positions, lengths, etc., of overlaps and crossfades? <- Not bad!
+                                                      -- Or, could we PRESERVE the absolute sample positions, lengths, etc., of overlaps and crossfades? <- Not a bad idea!
                                                       -- ... When I think about it, alignment is more-or-less a *sync position(s)* operation, no?
                                                       -- -> Moves them (SPs), then moves the region(s) to align with the tempo map.
       ["Option 6: Manage Sync Positions"] = "man_sync_pos", -- Could include:
                                                             -- 1: Reset Sync Positions to nearest grid lines. (-Won't re-align regions!) -Good to invoke after manual nudging/placement of regions.
-                                                            -- 2: Add missing ones? -When would this even be used? -Before Adjust Alignment if 
+                                                            -- 2: Add missing ones. -I suppose in situations where they were accidentally removed, or fell out of the visible range of a region, etc..
                                                             -- 3: Remove all Sync Positions. (-Good if you want to just ditch them at a certain point; still, warn the user!)
-                                                            -- -> Note to the user: To reposition Sync Positions relative to Transient Markers,
+                                                            -- -> Note to the user: reposition Sync Positions relative to Transient Markers,
                                                             -- please use "Option 5: Adjust Alignment" from the main window.
-      ["Option 7: Manage Overlaps & Crossfades"] = "overlap_and_cross", -- This would *'amend'/alter* existing overlaps in terms of lengths, shapes, and positions relative to SPs or TMs.
-      ["Option 8: Manage Transparency & Layering"] = "man_layer", -- Should be able to quickly undo layering changes one chose beforehand without affecting anything else!
-                                                                  -- But... -should include adjustment of fading, too? -Seems like i
-      ["Option 9: Clear All Transient Markers"] = "clear_all_TM", -- Warn user about lost data, etc.!
-      ["Option 10: Erase local ID Cache"] = "erase_cache",
+      ["Option 7: Manage Overlaps & Crossfades"] = "overlap_and_cross", -- This would *'amend'/alter* existing overlaps in terms of lengths, shapes, and positions relative to SPs and/or TMs.
+      
+      --["Option 8: Manage Transparency & Layering"] = "man_layer", -- Should be able to quickly undo layering changes one chose beforehand without affecting anything else! ...
+                                                                  -- But... -should include adjustment of fading, too? -Seems like I would need to lump all of them together? ...
+                                                                  -- Yeah, they should absolutely be lumped together, as layering & transparency are 100% related to overlaps & crossfades in this context.
+      ["Option 8: Clear All Transient Markers"] = "clear_all_TM", -- Warn user about lost data, etc.!
+      ["Option 9: Erase local ID Cache"] = "erase_cache",
       ["Option Descriptions, Etc."] = "info"
       }
     },
@@ -1565,16 +1567,29 @@ end end
 
   ...
   So, new, potential workflow:
-  0. Analyze (out of curiosity).
+  0. Analyze (-out of curiosity).
   1. Add TMs.
-  2. Manually position them. (-Fun! (-Maybe?)) :P :)
-  3. Align 'globally'.
-  4. Split, align and crossfade. .... -So again, splitting seems to require crossfade length and alignment strength. -So bundle together?
+  2. Manually position them. -Important! (-Fun! (-Maybe?)) :P :)
+  3. Align more 'globally'.
+  4. Split, Align & Crossfade.
+  5. More manual editing, such as manually tightening-up certain down-beats (via repositioning regions), grouping certain drum fills,
+     reverting to original fills, changing region lengths and fade lengths, etc.(?).
+  6. Use 'reset sync positions' to JUST move SPs back to places that correspond perfectly with current grid lines. -Not entirely required?
+  7. Use 'Adjust Alignment' to further improve/change overall alignment. -Could REQUIRE that the SPs are all aligned first?
+                                                                         -> 'Some of your regions' SPs are misaligned / have moved since the last alignment operation!
+                                                                             This often implies manual editing has taken place. Would you like to:'
+                                                                            1: Treat these NEW region positions as the current align_strength positions, and then align ALL regions accordingly.
+                                                                            2: Do NOT move ANY regions that have been manually repositioned (-ONLY reset their SPs???); align all other regions accordingly.
+                                                                            3: Reset and reposition ALL regions based on their original positions. (-Disregards ALL manual alignment editing prior!)
+                                                                            -Another popup displays align_stength? -Or this one for convenience? ... -Probably this one.
+  8. Finish off with more manual editing, etc..
+  9. Remove TMs and SPs ONLY if you're 1000% satisfied, -but this is totally unecessary (-and I wouldn't recommend it.)
+  10. Combine regions? / 'Freeze'? / Bounce/SimP/Export to new audio entirely? -Up to whomever.
 
 
   ---------- Potential 'Split & Align' Options ----------
 
-  Alignment strength (-100-200%):
+  Alignment strength (-150 to 250%):
 
     align_strength = 90
 
@@ -1593,7 +1608,7 @@ end end
   It is recommended to alternate layering for visual convenience
   if you ever intend on viewing the regions in a "Stacked" view.
 
-  
+
   -----> If regions selected have *already* been split, then just offer RE-alignment (if necessary), and re-doing of fading and region-end trimming.(?)
 
 
@@ -1693,7 +1708,7 @@ end end
   ---------- Potential Align Region(s) scenarios: ----------
 
     Important/basic observations:
-    1. For consistency, all region-alignment operations should involve a SP!
+    1. For consistency, ALL region-alignment operations should involve a SP!
 
 
     INITIAL REQUIREMENTS:
@@ -1705,9 +1720,9 @@ end end
                                   -> Add an SP to it/each.
                                   -> Present alignment results.
     2. All regions have TM = 1 and SP = 1.  -Previous split operation occurred, most likely.
-                                            -> Add *any missing* SPs based on align_strength used. (-Again, what about later crossfade length???)
+                                            -> Add *any missing*(?) SPs based on align_strength used. (-Again, what about later crossfade length???)
                                             -> 'Snap' to grid accordingly.
-                                            ->
+                                            -> ...
     3. Some regions have 
     3. Mixed case. Offer the user(?):
        Option 1: Align each region to the grid seperately based on its own requirements.
@@ -1717,6 +1732,20 @@ end end
         B: Middle Transient. -> Defaults to earlier TM if no middle?
         C: Final Transient.
 
+
+Current or a lagging TM:
+                                      Grid Line      TM
+-------------------------------|----------|----------|-------------------------------
+                              200%       100%        0%
+
+-Proposed/potential alternative (because it's WAY less confusing in many (not eevery) way):
+-Use an "off_factor" instead, thus 0% is *fully-aligned*, and 100% is the original position.
+-off_factor from -2.5 to +2.5 (i.e -250 to +250%) here is completely arbitrary...
+-I just don't think it's wise(?)/'reasonable' to allow much more than this, but changing this later should(?) be easy:
+
+                                      Grid Line      TM
+--------------|-----|----------|----------|----------|----------|-----|--------------
+            -250% -200%      -100%        0%        100%       200%  250%
 
 
 
