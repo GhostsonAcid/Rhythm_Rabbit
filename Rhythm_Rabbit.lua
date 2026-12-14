@@ -289,35 +289,37 @@ function factory () return function ()
       key = "editing_option",
       title = "Options",
       values = { -- Some might need additional spaces, FYI: ------------------
-      ["Operation 1: Analyze Transients"] = "analyze_trans",
-      ["Option 2: Mark Transients"] = "mark_trans", -- Mark, then do manual checking & editing of markers, almost certainly.
+      ["1: Analyze Transients"] = "analyze_trans",
+      ["2: Mark Transients"] = "mark_trans", -- Mark, then do manual checking & editing of markers, almost certainly.
                                                     -- Absolutely remind the user to then *MANUALLY CORRECT/EDIT THEM*!
       -- ["Option 3: Mark Sync Position(s)"] = "mark_sync", -----------
-      ["Option 3: Align Globally"] = "align_reg", -- Would now handle both 'Global' and 'Granular' alignment? Hmm...
+      ["3: Align Globally"] = "align_global", -- Would now handle both 'Global' and 'Granular' alignment? Hmm...
                                                   -- Would include adding SPs?
-      ["Option 4: Split, Align, & Crossfade"] = "split_align_cross", -- THIS keeps coming back as the most sane choice!       
+      ["4: Split, Align, & Crossfade"] = "split_align_cross", -- THIS *keeps coming back* as the most 'sane' choice!       
                                                                      -- Would include:
                                                                      -- 1-3: Doing the three things in the name, of course, but also...
                                                                      -- 4: Adding SPs!
                                                                      -- 5: Adjusting Transparency & Layering (based on user-input).
-      ["Option 5: Adjust Alignment"] = "split_trans", -- Now with NO effect upon crossfades and region trimming???
+      ["5: Adjust Alignment"] = "adj_align", -- Now with NO effect upon crossfades and region trimming???
                                                       -- Or, could we PRESERVE the absolute sample positions, lengths, etc., of overlaps and crossfades? <- Not a bad idea!
                                                       -- ... When I think about it, alignment is more-or-less a *sync position(s)* operation, no?
                                                       -- -> Moves them (SPs), then moves the region(s) to align with the tempo map.
-      ["Option 6: Manage Sync Positions"] = "man_sync_pos", -- Could include:
+      ["6: Manage Sync Positions"] = "man_sync_pos", -- Could include:
                                                             -- 1: Reset Sync Positions to nearest grid lines. (-Won't re-align regions!) -Good to invoke after manual nudging/placement of regions.
                                                             -- 2: Add missing ones. -I suppose in situations where they were accidentally removed, or fell out of the visible range of a region, etc..
                                                             -- 3: Remove all Sync Positions. (-Good if you want to just ditch them at a certain point; still, warn the user!)
                                                             -- -> Note to the user: reposition Sync Positions relative to Transient Markers,
                                                             -- please use "Option 5: Adjust Alignment" from the main window.
-      ["Option 7: Manage Overlaps & Crossfades"] = "overlap_and_cross", -- This would *'amend'/alter* existing overlaps in terms of lengths, shapes, and positions relative to SPs and/or TMs.
+      ["7: Manage Transient Markers"] = "man_trans", -- Could include:
+                                                               -- 1: Move all transient markers. (-Might be nice to reposition them all slightly, if desired.)
+                                                               -- 2: Clear all transient markers, and warn the user about lost data, etc.!
+      ["8: Manage Overlaps & Crossfades"] = "man_overlap_cross", -- This would *'amend'/alter* existing overlaps in terms of lengths, shapes, and positions relative to SPs and/or TMs.
       
       --["Option 8: Manage Transparency & Layering"] = "man_layer", -- Should be able to quickly undo layering changes one chose beforehand without affecting anything else! ...
                                                                   -- But... -should include adjustment of fading, too? -Seems like I would need to lump all of them together? ...
                                                                   -- Yeah, they should absolutely be lumped together, as layering & transparency are 100% related to overlaps & crossfades in this context.
-      ["Option 8: Clear All Transient Markers"] = "clear_all_TM", -- Warn user about lost data, etc.!
-      ["Option 9: Erase local ID Cache"] = "erase_cache",
-      ["Option Descriptions, Etc."] = "info"
+      ["9: Erase local ID Cache"] = "erase_cache",
+      ["View descriptions and additional info"] = "info"
       }
     },
     { type = "label", title = "" },
@@ -467,7 +469,7 @@ function factory () return function ()
 
     -- NOTE:
     -- Ideally, all of this would instead include the logic and settings that the "Rhythm Ferret" uses.(!)
-    -- However, for simplicity and lack of needing to submit a PR for TransientDetector bindings (etc.?),
+    -- However, for simplicity and lack of needing to submit a PR for TransientDetector bindings (etc.),
     -- this basic logic will do (as inspired by Robin's "_region_transients.lua" snippet):
 
     local erasure_choice = "irrelevant" -- Soon mutated to something other than "irrelevant" *if* at least one transient marker is seen.
@@ -731,13 +733,13 @@ function factory () return function ()
 
   end
 
-  ------------------------------------------------------------------------------------------------------------------------------------------
-  ------------------------------------------------------------------------------------------------------------------------------------------
-  ------------------------------------------------------- Option 3: Global Alignment -------------------------------------------------------
-  ------------------------------------------------------------------------------------------------------------------------------------------
-  ------------------------------------------------------------------------------------------------------------------------------------------
+  ----------------------------------------------------------------------------------------------------------------------------------------
+  ----------------------------------------------------------------------------------------------------------------------------------------
+  ------------------------------------------------------- Option 3: Align Globally -------------------------------------------------------
+  ----------------------------------------------------------------------------------------------------------------------------------------
+  ----------------------------------------------------------------------------------------------------------------------------------------
 
-  if main_editing_option == "global_align" then
+  if main_editing_option == "align_global" then
 
     local trans_exist = false
     local some_region_locked = false
@@ -1000,13 +1002,13 @@ function factory () return function ()
 
   end
 
-  --------------------------------------------------------------------------------------------------------------------------------------------
-  --------------------------------------------------------------------------------------------------------------------------------------------
-  ------------------------------------------------------- Option 4: Split Into Regions -------------------------------------------------------
-  --------------------------------------------------------------------------------------------------------------------------------------------
-  --------------------------------------------------------------------------------------------------------------------------------------------
+  ---------------------------------------------------------------------------------------------------------------------------------------------------
+  ---------------------------------------------------------------------------------------------------------------------------------------------------
+  ------------------------------------------------------- Option 4: Split, Align, & Crossfade -------------------------------------------------------
+  ---------------------------------------------------------------------------------------------------------------------------------------------------
+  ---------------------------------------------------------------------------------------------------------------------------------------------------
 
-  if main_editing_option == "split_into_regions" then
+  if main_editing_option == "split_align_cross" then
 
     local some_region_has_multi_trans = false -- Need to detect if any selected region has multiple transient markers on it.
 
@@ -1033,13 +1035,13 @@ function factory () return function ()
 
   end
 
-  --------------------------------------------------------------------------------------------------------------------------------------------
-  --------------------------------------------------------------------------------------------------------------------------------------------
-  ------------------------------------------------------- Option 5: Granular Alignment -------------------------------------------------------
-  --------------------------------------------------------------------------------------------------------------------------------------------
-  --------------------------------------------------------------------------------------------------------------------------------------------
+  ------------------------------------------------------------------------------------------------------------------------------------------
+  ------------------------------------------------------------------------------------------------------------------------------------------
+  ------------------------------------------------------- Option 5: Adjust Alignment -------------------------------------------------------
+  ------------------------------------------------------------------------------------------------------------------------------------------
+  ------------------------------------------------------------------------------------------------------------------------------------------
 
-  if main_editing_option == "gran_align" then
+  if main_editing_option == "adj_align" then
 
     local some_region_has_multi_trans = false -- Need to detect if any selected region has multiple transient markers on it.
     local all_have_trans = true -- Check if all regions have transients; if not, we will ask to make a new selection!(?)
@@ -1268,20 +1270,23 @@ function factory () return function ()
 
   -----------------------------------------------------------------------------------------------------------------------------------------------
   -----------------------------------------------------------------------------------------------------------------------------------------------
-  ------------------------------------------------------- Option 6: Overlap and Crossfade -------------------------------------------------------
+  ------------------------------------------------------- Option 6: Manage Sync Positions -------------------------------------------------------
   -----------------------------------------------------------------------------------------------------------------------------------------------
   -----------------------------------------------------------------------------------------------------------------------------------------------
-  
-  if main_editing_option == "overlap_and_cross" then
+
+  if main_editing_option == "man_sync_pos" then
+
+
+
   end
 
-  -----------------------------------------------------------------------------------------------------------------------------------------------------
-  -----------------------------------------------------------------------------------------------------------------------------------------------------
-  ------------------------------------------------------- Option 7: Clear All Transient Markers -------------------------------------------------------
-  -----------------------------------------------------------------------------------------------------------------------------------------------------
-  -----------------------------------------------------------------------------------------------------------------------------------------------------
+  --------------------------------------------------------------------------------------------------------------------------------------------------
+  --------------------------------------------------------------------------------------------------------------------------------------------------
+  ------------------------------------------------------- Option 7: Manage Transient Markers -------------------------------------------------------
+  --------------------------------------------------------------------------------------------------------------------------------------------------
+  --------------------------------------------------------------------------------------------------------------------------------------------------
 
-  if main_editing_option == "clear_all" then
+  if main_editing_option == "man_trans" then
 
     local trans_exist = false
 
@@ -1334,6 +1339,18 @@ function factory () return function ()
       goto show_main_dialog -- Return to the main/initial window.
 
     end
+
+  end
+
+  ------------------------------------------------------------------------------------------------------------------------------------------------------
+  ------------------------------------------------------------------------------------------------------------------------------------------------------
+  ------------------------------------------------------- Option 8: Manage Overlaps & Crossfades -------------------------------------------------------
+  ------------------------------------------------------------------------------------------------------------------------------------------------------
+  ------------------------------------------------------------------------------------------------------------------------------------------------------
+
+  if main_editing_option == "man_overlap_cross" then
+
+
 
   end
 
@@ -1415,9 +1432,9 @@ function factory () return function ()
 
 end end
 
-  ------------------------------------------------
-  -------------- Development Notes ---------------
-  ------------------------------------------------
+  -------------------------------------------------------------------------------------------------------
+  ------------------------------------------ Development Notes ------------------------------------------
+  -------------------------------------------------------------------------------------------------------
 
   --[[----------- Possible User-specified Variables --------------
 
@@ -1754,9 +1771,10 @@ Probably, yes.
 So, this then:
                                       Grid Line      TM
 --------------|-----|----------|----------|----------|----------|-----|--------------
-            -250% -200%      -100%        0%       +100%      +200% +250%
+            -250% -200%      -100%        0%       +100%      +200% +250%    -Think of these as how much *time* has been added or subtracted
+                                                                              to place the TM in a position relative to the actual Grid Line.
 
--Note that *externally* (i.e. user-facing) it will always just be '100% offness' = *the original position*,
+-Note that *EXTERNALLY* (i.e. user-facing), however, it will ALWAYS just be '100% offness' = *the original position*,
  whether early or late (i.e. ahead or lagging). -And for analysis information presented, using something like
  '-10.2 ms lagging' or '+5.9ms ahead' is totally fine and understandable (imo).
 
