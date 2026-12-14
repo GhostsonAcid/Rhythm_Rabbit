@@ -1733,20 +1733,31 @@ end end
         C: Final Transient.
 
 
-Current or a lagging TM:
+Current 'off' percentages for a lagging TM:
                                       Grid Line      TM
--------------------------------|----------|----------|-------------------------------
-                              200%       100%        0%
+-------------------------------|----------|----------|----------|---------------------
+                   etc...    +200%      +100%        0%       -100%     etc...
 
--Proposed/potential alternative (because it's WAY less confusing in many (not eevery) way):
--Use an "off_factor" instead, thus 0% is *fully-aligned*, and 100% is the original position.
--off_factor from -2.5 to +2.5 (i.e -250 to +250%) here is completely arbitrary...
--I just don't think it's wise(?)/'reasonable' to allow much more than this, but changing this later should(?) be easy:
+-Proposed/potential alternative (because it's WAY less confusing in many ways):
+-Use an "off_factor" instead, thus 0% is *fully-aligned*, and -100% (for a lagging TM) is the original position.
+-off_factor from -2.5 to +2.5 (i.e -250 to +250%) here is completely arbitrary by the way.
+- -I just don't think it's wise(?)/'reasonable' to allow much more than this, but changing this later should(?) be easy if desired:
 
                                       Grid Line      TM
 --------------|-----|----------|----------|----------|----------|-----|--------------
-            -250% -200%      -100%        0%        100%       200%  250%
+            +250% +200%      +100%        0%       -100%      -200% -250%
 
+... But now I'm uncertain if negative values should *internally* be on the *left* side (for 'ahead' TMs),
+only to match the number-line convention. Hmm...
+Probably, yes.
 
+So, this then:
+                                      Grid Line      TM
+--------------|-----|----------|----------|----------|----------|-----|--------------
+            -250% -200%      -100%        0%       +100%      +200% +250%
+
+-Note that *externally* (i.e. user-facing) it will always just be '100% offness' = *the original position*,
+ whether early or late (i.e. ahead or lagging). -And for analysis information presented, using something like
+ '-10.2 ms lagging' or '+5.9ms ahead' is totally fine and understandable (imo).
 
   -----------------------------------------------------]]
