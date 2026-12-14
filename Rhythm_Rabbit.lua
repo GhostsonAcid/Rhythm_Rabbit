@@ -21,17 +21,16 @@ function factory () return function ()
   -- Mark Transients related:
   -- Establish a length of time where if a detected trans. marker is this close to an existing one, we won't create one there.  
   -- Also, note that we later convert this to samples and utilize "ignore_thresh_samp" instead:
-  local ignore_thresh_ms = 50 -- Value in ms.
+  local ignore_thresh_ms = 50 -- Value in ms. -50ms too low? Hmm...
 
   -- Split into Regions related:
   -- The default amount of time to preserve *before* each TM *OR* Sync Position, -whichever is earliest-,
   -- during spliting and 'crossfade' operations.(?) -We'll convert this to samples later as well:
   local protect_before_ms = 3 -- Value in ms.
 
-  -- Granular Alignment related:
-  -- The default percentage used for the "alignment strength" value.
-  local align_strength = 90 -- -100 to 100 acceptable.
-
+  -- 'Granular Alignment'-related:
+  -- The default percentage used for the "off-ness" value.
+  local misalign_percent = 10 -- -250 to +250 acceptable.
 
   -- Fade/Crossfade related:
   -- ms amount to overlap and cross-fade regions by:
@@ -275,6 +274,36 @@ function factory () return function ()
 
   end
 
+  local function manifest_lock_dialog()
+
+    local lock_dialog = LuaDialog.Dialog(
+      "Region(s) locked in place!",
+      {
+      { type = "label", title = "One or more regions in your selection are in a locked state." },
+      { type = "label", title = "Would you like to unlock them so they can be processed?" },
+      { type = "dropdown",
+        key = "lock_options",
+        title = "Options",
+        values = {
+        ["1: Yes, unlock all locked regions, but lock just those again when done"] = "unlock_lock",
+        ["2: Yes, but re-lock ALL regions when done"] = "unlock_lock_all",
+        ["3: Yes, unlock all regions and leave them unlocked"] = "unlock"
+        }
+      },
+      { type = "label", title = "Press \"Close\" to return to the main window." },
+      { type = "label", title = " " } -- Spacer --------------------------- Needed?
+      }
+    )
+
+    local lock_result = lock_dialog:run()
+    if not lock_result then
+      return nil -- Canceled by the user.
+    end
+
+    return lock_result["lock_options"]
+
+  end
+
   --------------------------------------------------
   -------------- Manifest Main Popup ---------------
   --------------------------------------------------
@@ -297,29 +326,34 @@ function factory () return function ()
                                                   -- Would include adding SPs?
       ["4: Split, Align, & Crossfade"] = "split_align_cross", -- THIS *keeps coming back* as the most 'sane' choice!       
                                                                      -- Would include:
-                                                                     -- 1-3: Doing the three things in the name, of course, but also...
+                                                                     -- 1-3: Doing the three things in the name (-all related to each-other-), of course, but also...
                                                                      -- 4: Adding SPs!
                                                                      -- 5: Adjusting Transparency & Layering (based on user-input).
       ["5: Adjust Alignment"] = "adj_align", -- Now with NO effect upon crossfades and region trimming???
                                                       -- Or, could we PRESERVE the absolute sample positions, lengths, etc., of overlaps and crossfades? <- Not a bad idea!
-                                                      -- ... When I think about it, alignment is more-or-less a *sync position(s)* operation, no?
+                                                      -- Thus, could offer:
+                                                      -- 1: Preserve the current lengths and positions of the overlaps & fades.
+                                                      -- 2: Re-calculate and re-adjust the overlaps & fades based on the new alignment setting.
+                                                      -- 3: Only MOVE the regions, don't adjust region ends in any way!
+                                                      -- ... When I think about it, alignment is fundamentally a *sync position(s)* operation, no?
                                                       -- -> Moves them (SPs), then moves the region(s) to align with the tempo map.
       ["6: Manage Sync Positions"] = "man_sync_pos", -- Could include:
                                                             -- 1: Reset Sync Positions to nearest grid lines. (-Won't re-align regions!) -Good to invoke after manual nudging/placement of regions.
                                                             -- 2: Add missing ones. -I suppose in situations where they were accidentally removed, or fell out of the visible range of a region, etc..
                                                             -- 3: Remove all Sync Positions. (-Good if you want to just ditch them at a certain point; still, warn the user!)
-                                                            -- -> Note to the user: reposition Sync Positions relative to Transient Markers,
+                                                            -- -> Note to the user: To reposition Sync Positions relative to Transient Markers,
                                                             -- please use "Option 5: Adjust Alignment" from the main window.
       ["7: Manage Transient Markers"] = "man_trans", -- Could include:
                                                                -- 1: Move all transient markers. (-Might be nice to reposition them all slightly, if desired.)
                                                                -- 2: Clear all transient markers, and warn the user about lost data, etc.!
+                                                               -- 3: ? -Anything else?
       ["8: Manage Overlaps & Crossfades"] = "man_overlap_cross", -- This would *'amend'/alter* existing overlaps in terms of lengths, shapes, and positions relative to SPs and/or TMs.
       
       --["Option 8: Manage Transparency & Layering"] = "man_layer", -- Should be able to quickly undo layering changes one chose beforehand without affecting anything else! ...
                                                                   -- But... -should include adjustment of fading, too? -Seems like I would need to lump all of them together? ...
                                                                   -- Yeah, they should absolutely be lumped together, as layering & transparency are 100% related to overlaps & crossfades in this context.
       ["9: Erase local ID Cache"] = "erase_cache",
-      ["View descriptions and additional info"] = "info"
+      ["View Descriptions & Additional Info"] = "info"
       }
     },
     { type = "label", title = "" },
@@ -612,7 +646,7 @@ function factory () return function ()
 
         end
 
-        total_regions = total_regions + 1 -- Count the region.
+        total_regions = total_regions + 1 -- Count ANY region processed in the loop...
 
       end
 
@@ -651,7 +685,7 @@ function factory () return function ()
 
     end
 
-    -- Introduce conditional popups, as always... -__________________- :)
+    -- Introduce conditional popups, as always... -_____- :)
     if trans_mark_added_counter ~= 0 then
 
       LuaDialog.Message(
@@ -765,11 +799,11 @@ function factory () return function ()
     local total_regions = 0 -- Counter for total regions processed.
     local total_trans = 0 -- Counter for total transient markers processed.
 
-    local combined_discrepancies = 0 -- The combined (i.e. added-to/subtracted-to) sample amount of trans-markers-to-grid-lines discepancies.
+    local combined_discrepancies = 0 -- The combined (i.e. added-to/subtracted-to) sample amount of TMs-to-grid-lines discepancies.
 
-    local perfect_matches = 0 -- How many perfect trans-markers-to-grid-lines alignments there are.
-    local worst_case_trans_ahead = 0 -- The furtherest ahead trans-marker w/res to its nearest grid-line.
-    local worst_case_trans_lag = 0 -- The furtherest behind trans-marker w/res to its nearest grid-line.
+    local perfect_matches = 0 -- How many perfect TMs-to-grid-lines alignments there are.
+    local worst_case_trans_ahead = 0 -- The furthest ahead TM w/res to its nearest grid-line.
+    local worst_case_trans_lag = 0 -- The furthest behind TM w/res to its nearest grid-line.
 
     if trans_exist then
 
@@ -810,36 +844,14 @@ function factory () return function ()
     print("worst_case_trans_ahead: " .. worst_case_trans_ahead) ---------------------
     print("worst_case_trans_lag: " .. worst_case_trans_lag) ---------------------
 
-    if global_misalignment_round > 1 or global_misalignment_round < -1 then -- Skip if they wouldn't move at all.
+    if global_misalignment_round > 1 or global_misalignment_round < -1 then -- Only reposition regions if they need to be *by more than 1 sample* in either direction!
 
-      local lock_option = ""
-
+      local lock_option
       if some_region_locked then
-
-        local lock_dialog = LuaDialog.Dialog(
-          "Region(s) locked in place!",
-          {
-          { type = "label", title = "One or more regions in your selection are in a locked state." },
-          { type = "label", title = "Would you like to unlock them so they can be repositioned?" },
-          { type = "dropdown",
-            key = "lock_options",
-            title = "Options",
-            values = {
-            ["1: Yes, unlock all locked regions, but lock them again when done"] = "unlock_lock",
-            ["2: Yes, but re-lock ALL regions when done"] = "unlock_lock_all",
-            ["3: Yes, unlock all regions and leave them unlocked"] = "unlock"
-            }
-          },
-          { type = "label", title = "Press \"Close\" to abandon alignment and return to the main window." },
-          { type = "label", title = " " } -- Spacer ---------------------------
-          }
-        )
-  
-        local lock_result = lock_dialog:run()
-        if not lock_result then goto show_main_dialog end
-  
-        lock_option = tostring(lock_result["lock_options"])
-
+        lock_option = manifest_lock_dialog()
+        if not lock_option then
+          goto show_main_dialog ----------------------------------
+        end
       end
 
       -- Unlock locked regions:
@@ -1010,15 +1022,31 @@ function factory () return function ()
 
   if main_editing_option == "split_align_cross" then
 
-    local some_region_has_multi_trans = false -- Need to detect if any selected region has multiple transient markers on it.
+    local trans_exist = false -- Basic check to bypass main loop if no TMs are present.
+    local some_region_has_multi_trans = false -- Need to detect if at least one selected region has
+                                              -- *multiple TMs*. -Otherwise, no splitting can take place! -> Then recommend to use 'Adjust Alignment' or w/e.
+    local no_tm_regions_counter = 0 -- Counters...
+    local single_tm_regions_counter = 0
+    local multi_tm_regions_counter = 0
+
+    local some_region_locked = false
+    local locked_regions_table = {}
+    local locked_regions = 0 -- Counter.
 
     -- Initial checks:
     for region in sel.regions:regionlist ():iter () do
 
       local user_transients, ardour_transients = differentiate_transients(region)
 
-      if #user_transients > 1 then
+      if #user_transients == 0 then
+        no_tm_regions_counter = no_tm_regions_counter + 1 -- Not sure if I'll actually use this counter.
+      elseif #user_transients == 1 then
+        trans_exist = true
+        single_tm_regions_counter = single_tm_regions_counter + 1
+      elseif #user_transients > 1 then
+        trans_exist = true
         some_region_has_multi_trans = true
+        multi_tm_regions_counter = multi_tm_regions_counter + 1
       end
 
       if region:locked() then
@@ -1027,11 +1055,104 @@ function factory () return function ()
         locked_regions = locked_regions + 1
       end
 
-      if region:has_transients() then
-        trans_exist = true -- Only need one, but won't break loop now, for locked_regions_table, etc...
+    end
+
+    if not trans_exist then
+
+      LuaDialog.Message(
+        "No existing transient markers!",
+        string.format(
+          "There are currently no (visible) transient markers\n" ..
+          "on the selected region(s), and therefore none to split.\n\n" ..
+          "Press \"Close\" to return to the main window."
+        ),
+        LuaDialog.MessageType.Info,
+        LuaDialog.ButtonType.Close
+      ):run()
+
+      goto show_main_dialog -- Return to the main/initial window.
+
+    elseif not some_region_has_multi_trans then
+
+      LuaDialog.Message(
+        "No regions with multiple transient markers!",
+        string.format(
+          "Your selection does not contain a single region with multiple\n" ..
+          "transient markers, and therefore there is nothing to split.\n\n" ..
+          "If you wish to alter the alignment of already-split regions,\n" ..
+          "try using the \"5: Adjust Alignment\" editing option instead.\n\n" ..
+          "Press \"Close\" to return to the main window."
+        ),
+        LuaDialog.MessageType.Info,
+        LuaDialog.ButtonType.Close
+      ):run()
+
+      goto show_main_dialog -- Return to the main/initial window.
+
+    elseif some_region_has_multi_trans then -- Being explicit.
+
+      local lock_option
+      if some_region_locked then
+        lock_option = manifest_lock_dialog()
+        if not lock_option then
+          goto show_main_dialog ----------------------------------
+        end
       end
 
+      local split_align_cross_dialog = LuaDialog.Dialog(
+        "Split, Align, & Crossfade",
+        {
+        { type = "heading", title = ""},
+        { type = "label", title = ""},
+        { type = "dropdown",
+          key = "erasure_options",
+          title = "Options",
+          values = {
+          ["Option 1 - Preserve existing markers but add new ones where detected"] = "add_to",
+          ["Option 2 - Don't add ANY new markers to regions with existing markers"] = "preserve",
+          ["Option 3 - Erase all existing transient markers and generate new ones"] = "erase"
+          }
+        },
+        { type = "heading", title = "What \"Misalignment Percentage\" would you like to use?" },
+        { type = "label", title = "E.G.: 0% is full transient-marker-to-grid-line alignment." },
+        { type = "label", title = "Conversely, setting 100% won't reposition the selection at all." },
+        { type = "number", key = "misalign_percent", title = "Misalignment Percentage",  min = -250, max = 250, step = 1, digits = 0, default = misalign_percent },
+        -- This next one might not be good or in anyway 'appealing'?....
+        -- I suppose *globally-aligned* transients should have approx. equal amounts TMs *before* and *after* grid lines, no?
+        -- 'Cause if all (or most) were either before or after, then a negative value here would be 'a weird equivalent' to simply *nudging*:
+        { type = "label", title = "Note that you can also use a negative percentage as well as" },
+        { type = "label", title = "one above 100% to make alignment worse (-250 to +250%)." },
+        { type = "label", title = "~This can be used for creative effect." } ------- affect?
+        }
+      )
+    
+      local split_align_cross_result = split_align_cross_dialog:run()
+      if not split_align_cross_result then return end
+    
+      misalign_factor = split_align_cross_result["align_strength"] -- -100 to +100 value; mutates align_strength accordingly. -----------
+      local align_strength_frac = align_strength / 100 -- Mutate to a value between -1 and 1.
+
+      local split_align_cross_result = split_align_cross_dialog:run()
+      if not split_align_cross_result then return end
+    
+      erasure_choice = tostring(split_align_cross_result["erasure_options"]) -- Establish the erasure option chosen.
+      ignore_thresh_ms = split_align_cross_result["ignore_thresh_ms"] -- Set the chosen ms value.
+
     end
+
+    -- User-defined variables:
+    --[[
+    protect_before_ms
+    align_strength
+    crossfade_ms
+    fade_shape_same_audio
+    fade_shape_diff_audio
+    ]]
+
+
+
+
+
 
   end
 
@@ -1171,35 +1292,13 @@ function factory () return function ()
 
     end
 
-    local lock_option = "irrelevant"
-
     -- Too annoying to bombard with yet ANOTHER popup??? o___o -___- :
+    local lock_option = "irrelevant" ----------------------------------
     if some_region_locked then
-
-      local lock_dialog = LuaDialog.Dialog(
-        "Region(s) locked in place!",
-        {
-        { type = "label", title = "One or more regions in your selection are in a locked state." },
-        { type = "label", title = "Would you like to unlock them so they can be repositioned?" },
-        { type = "dropdown",
-          key = "lock_options",
-          title = "Options",
-          values = {
-          ["1: Yes, unlock all locked regions, but lock them again when done"] = "unlock_lock",
-          ["2: Yes, but re-lock ALL regions when done"] = "unlock_lock_all",
-          ["3: Yes, unlock all regions and leave them unlocked"] = "unlock"
-          }
-        },
-        { type = "label", title = "Press \"Close\" to abandon alignment and return to the main window." },
-        { type = "label", title = " " } -- Spacer ---------------------------
-        }
-      )
-
-      local lock_result = lock_dialog:run()
-      if not lock_result then goto show_main_dialog end
-
-      lock_option = tostring(lock_result["lock_options"])
-
+      lock_option = manifest_lock_dialog()
+      if not lock_option then
+        goto show_main_dialog ----------------------------------
+      end
     end
 
     -- Unlock locked regions:
@@ -1356,14 +1455,26 @@ function factory () return function ()
 
   ----------------------------------------------------------------------------------------------------------------------------------------------
   ----------------------------------------------------------------------------------------------------------------------------------------------
-  ------------------------------------------------------- Workflow Recommendations, Etc. -------------------------------------------------------
+  ------------------------------------------------------- Option 9: Erase local ID Cache -------------------------------------------------------
   ----------------------------------------------------------------------------------------------------------------------------------------------
   ----------------------------------------------------------------------------------------------------------------------------------------------
+
+  if main_editing_option == "erase_cache" then
+
+
+
+  end
+
+  ---------------------------------------------------------------------------------------------------------------------------------------------------
+  ---------------------------------------------------------------------------------------------------------------------------------------------------
+  ------------------------------------------------------- View Descriptions & Additional Info -------------------------------------------------------
+  ---------------------------------------------------------------------------------------------------------------------------------------------------
+  ---------------------------------------------------------------------------------------------------------------------------------------------------
 
   if main_editing_option == "info" then
 
     local info_dialog = LuaDialog.Dialog(
-      "Option Descriptions, Etc.",
+      "Descriptions & Additional Info",
       {
       { type = "label", title = "What would you like to learn about?" },
       { type = "dropdown",
