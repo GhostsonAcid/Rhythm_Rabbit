@@ -16,38 +16,47 @@ function factory () return function ()
   -----------------------------------------------------------
   -----------------------------------------------------------
 
-  -- This list here should ultimately contain ALL user-definable values/defaults/settings.
+  local sample_rate = Session:nominal_sample_rate()
+
+  -- This list here should ultimately contain ALL user-definable values/defaults/settings (-for easiest access):
+
+  -- 'Analyze Transients'-related:
+  local near_perf_match_thresh_ms = 0.23 -- A value in ms(!); rounds to 10 samples @ 44100 SR, and 11 samples @ 48000; -too little? -too much? Hmm...
+  local near_perf_match_thresh_samp = (near_perf_match_thresh_ms / 1000) * sample_rate
+  -- Need to now round it to the nearest sample for later use:
+  local near_perf_match_thresh_samp_round = near_perf_match_thresh_samp >= 0 and math.floor(near_perf_match_thresh_samp + 0.5) or math.ceil(near_perf_match_thresh_samp - 0.5)
 
   -- Mark Transients related:
   -- Establish a length of time where if a detected trans. marker is this close to an existing one, we won't create one there.  
   -- Also, note that we later convert this to samples and utilize "ignore_thresh_samp" instead:
   local ignore_thresh_ms = 50 -- Value in ms. -50ms too low? Hmm...
+  local ignore_thresh_samp -- Same value but in samples; will be mutated and used later.
 
   -- Split into Regions related:
   -- The default amount of time to preserve *before* each TM *OR* Sync Position, -whichever is earliest-,
   -- during spliting and 'crossfade' operations.(?) -We'll convert this to samples later as well:
   local protect_before_ms = 3 -- Value in ms.
+  local protect_before_samp = (protect_before_ms / 1000) * sample_rate -- Establishing now to check against worst_trans_lag during Split, Align, & Cross...
 
   -- 'Granular Alignment'-related:
   -- The default percentage used for the "off-ness" value.
   local misalign_percent = 10 -- -250 to +250 acceptable.
+  local misalign_frac -- Will be mutated and used later to convert misalign_percent into a number between -2.50 and +2.50.
 
   -- Fade/Crossfade related:
   -- ms amount to overlap and cross-fade regions by:
   local crossfade_ms = 10 -- Value in ms.
+  local crossfade_samp = (crossfade_ms / 1000) * sample_rate -- Establishing now to check against worst_trans_lag during Split, Align, & Cross...
   -- Either: FadeLinear, FadeConstantPower, FadeSymmetric, FadeSlow, or FadeFast.
   -- -Probably don't include alternatives as dd-menu items? Hmm... -------------------------
-  local fade_shape_same_audio = "FadeLinear"
-  local fade_shape_diff_audio = "FadeConstantPower"
+  --local fade_shape_same_audio = "FadeLinear"
+  --local fade_shape_diff_audio = "FadeConstantPower"
   -- Other:
-
-  local near_perf_match_thresh = 0.1 -- Not used yet; *a value in ms*. -Should use? Hmm... -------------------------
 
   ----------------------------------------------------------------------------
   -------------- Initial Checks and Establish Global Functions ---------------
   ----------------------------------------------------------------------------
 
-  local sample_rate = Session:nominal_sample_rate()
   local grid_type = Editor:grid_type()
   local grid_divisions = Editor:get_grid_beat_divisions(grid_type)
 
@@ -152,7 +161,7 @@ function factory () return function ()
     -- "math.max(0, region_sc - search_range)" -to avoid negative values.
     map:grid(nearest_grid_lines, math.max(0, transient_sc_pos - search_range), transient_sc_pos + search_range, bar_mod, beat_div)
 
-    local grid_line_match = false -- For explicitly keeping-track of situations where the input transient position exactly == a grid_line's.
+    local perf_match = false -- For explicitly keeping-track of situations where the input transient position exactly == a grid_line's.
     local nearest_grid_line_before = nil
     local nearest_grid_line_after = nil
 
@@ -161,7 +170,7 @@ function factory () return function ()
       local grid_line = nearest_grid_lines:at(i):sample(sample_rate) -- Convert location of entry in nearest_grid_lines to samples.
 
       if grid_line == transient then -- Will likely be more common *after* a 'global' (-or esp. a 'granular') alignment operation has taken place.
-        grid_line_match = true
+        perf_match = true
         nearest_grid_line_before = grid_line -- Not techincally 'before', but I'd rather return something that's not nil.
       elseif grid_line <= transient then
         nearest_grid_line_before = grid_line -- Keep mutating this until the last, closest (before) grid_line...
@@ -172,42 +181,49 @@ function factory () return function ()
 
     end
 
-    return grid_line_match, nearest_grid_line_before, nearest_grid_line_after
+    return perf_match, nearest_grid_line_before, nearest_grid_line_after
 
   end
 
   local function get_trans_analysis(regions)
 
-    local total_regions = 0
-    local total_trans = 0
+    local total_regions = 0 -- Return.
+    local total_trans = 0 -- Return.
+    local total_trans_ahead = 0 -- Return.
+    local total_trans_lag = 0 -- Return.
 
     local combined_discrepancies = 0
+    local combined_ahead = 0
+    local combined_lag = 0
 
-    local perfect_matches = 0 ----------------- Might want to change to 'near_perfect_match' and have it within like, idk, 10 samples?
-    local worst_case_trans_ahead = 0 ---------- Although, sample lengths change with SR, so perhaps a ms amount?
-    local worst_case_trans_lag = 0
+    local average_discrepancy = 0 -- Return.
+    local average_trans_ahead = 0 -- Return.
+    local average_trans_lag = 0 -- Return.
+
+    local worst_trans_ahead = 0 -- Return.
+    local worst_trans_lag = 0 -- Return.
+
+    local perf_matches = 0 -- Return; reserved for literal perfect matches; might be handy for later?
+    local near_perf_matches = 0 -- Return; counter for near-perfect ones, as defined by the near_perf_match_thresh_ms up-top^.
 
     for region in regions:iter() do
 
       if region:has_transients() then
 
-        local user_transients, ardour_transients = differentiate_transients(region) -- Get user_transients returned from our 'super cool' function. :)
-
-        --for i, transient in ipairs(user_transients) do ------------------------ Informative...
-          --print(i, transient)
-        --end
+        -- Get user_transients returned from our 'super cool' function:
+        local user_transients, ardour_transients = differentiate_transients(region)
 
         for _, transient in ipairs(user_transients) do
 
-          local grid_line_match, nearest_grid_line_before, nearest_grid_line_after = get_nearest_grid_lines(transient)
+          local perf_match, nearest_grid_line_before, nearest_grid_line_after = get_nearest_grid_lines(transient)
 
-          print("Grid line matches exactly?: " .. tostring(grid_line_match))
-          print("Nearest before: " .. nearest_grid_line_before)
-          print("Nearest after: " .. nearest_grid_line_after)
+          --print("Grid line matches exactly?: " .. tostring(perf_match)) -------------------- debug!
+          --print("Nearest before: " .. nearest_grid_line_before)
+          --print("Nearest after: " .. nearest_grid_line_after)
 
-          if grid_line_match then
+          if perf_match then
 
-            perfect_matches = perfect_matches + 1 -- Count instances where the input transient's position *perfectly* matches/equals (in samples) the 'before' grid_line.
+            perf_matches = perf_matches + 1 -- Count instances where the input transient's position *perfectly* matches/equals (in samples) the 'before' grid_line.
             combined_discrepancies = combined_discrepancies + 0 -- Being explicit here; not needed.
 
           else
@@ -216,15 +232,35 @@ function factory () return function ()
             local after_dist = nearest_grid_line_after - transient
             local closest_dist = math.min(before_dist, after_dist)
 
+            -- INVERTING THE CONVENTION (to match a typical 'number line')!  Think of it like this now:
+            --> A *lagging* TM is *positive*, implying that *time has been added to* the nearest Grid Line's position to get to it.
+            --> An *ahead* TM is *negative*, implying that *time has been subtracted from* the nearest Grid Line's position to get to it.
+
+            -- Check for near-perfect matches:
+            if closest_dist <= near_perf_match_thresh_samp_round then -- Dealing only with *positive* numbers here.
+              near_perf_matches = near_perf_matches + 1
+            end
+
             if closest_dist == before_dist then
-              closest_dist = closest_dist * -1 -- Mutate to a *negative* value to imply that the nearest grid line is *ahead* of the transient (e.g. like a lagging snare).
-              if worst_case_trans_lag > closest_dist then
-                worst_case_trans_lag = closest_dist -- Mutate worst_case_trans_lag to whatever 'worst' transient w/res to the grid_line; -ALWAYS NEGATIVE!
+
+              if worst_trans_lag < closest_dist then
+                worst_trans_lag = closest_dist -- Mutate worst_trans_lag to whatever 'worst' transient w/res to the grid_line; -NOW ALWAYS POSITIVE!
               end
+
+              combined_lag = combined_lag + closest_dist -- Add ANY to appropriate the combined list...
+              total_trans_lag = total_trans_lag + 1 -- Count it.
+
             else -- Is the after_dist amount...
-              if worst_case_trans_ahead < closest_dist then
-                worst_case_trans_ahead = closest_dist -- Mutate worst_case_trans_ahead similarly; -ALWAYS POSITIVE!
+
+              closest_dist = closest_dist * -1 -- Mutate to a *negative* value to imply that the transient is *ahead* of this nearest grid line.
+
+              if worst_trans_ahead > closest_dist then
+                worst_trans_ahead = closest_dist -- Mutate worst_trans_ahead similarly; -NOW ALWAYS NEGATIVE!
               end
+
+              combined_ahead = combined_ahead + closest_dist -- Add ANY to appropriate the combined list...
+              total_trans_ahead = total_trans_ahead + 1 -- Count it.
+
             end
 
             combined_discrepancies = combined_discrepancies + closest_dist -- Update the 'combined discrepancies' value.
@@ -241,7 +277,22 @@ function factory () return function ()
 
     end
 
-    return total_regions, total_trans, combined_discrepancies, perfect_matches, worst_case_trans_ahead, worst_case_trans_lag
+    -- Calculate final values to return:
+    average_discrepancy = combined_discrepancies / total_trans
+    average_trans_ahead = combined_ahead / total_trans_ahead
+    average_trans_lag = combined_lag / total_trans_lag
+
+    return total_regions,
+           total_trans,
+           total_trans_ahead,
+           total_trans_lag,
+           average_discrepancy,
+           average_trans_ahead,
+           average_trans_lag,
+           worst_trans_ahead,
+           worst_trans_lag,
+           perf_matches,
+           near_perf_matches
 
   end
 
@@ -252,9 +303,9 @@ function factory () return function ()
     local discrepancy = 0 -- Will mutate soon to the sample-distance from the input transient (marker) to the nearest grid-line/point.
     local near_perfect_match = false
 
-    local grid_line_match, nearest_grid_line_before, nearest_grid_line_after = get_nearest_grid_lines(transient)
+    local perf_match, nearest_grid_line_before, nearest_grid_line_after = get_nearest_grid_lines(transient)
 
-    if grid_line_match then
+    if perf_match then
       near_perfect_match = true ------------------- Want to update later to something less precise than EXACT.
     else
 
@@ -322,25 +373,33 @@ function factory () return function ()
       ["2: Mark Transients"] = "mark_trans", -- Mark, then do manual checking & editing of markers, almost certainly.
                                                     -- Absolutely remind the user to then *MANUALLY CORRECT/EDIT THEM*!
       -- ["Option 3: Mark Sync Position(s)"] = "mark_sync", -----------
-      ["3: Align Globally"] = "align_global", -- Would now handle both 'Global' and 'Granular' alignment? Hmm...
-                                                  -- Would include adding SPs?
+      ["3: Align Globally"] = "align_global", -- Couls also:
+                                              -- 1: Add SP(s).
+                                              -- 2: Flip TimeDomain to BeatTime.
       ["4: Split, Align, & Crossfade"] = "split_align_cross", -- THIS *keeps coming back* as the most 'sane' choice!       
                                                                      -- Would include:
                                                                      -- 1-3: Doing the three things in the name (-all related to each-other-), of course, but also...
                                                                      -- 4: Adding SPs!
-                                                                     -- 5: Adjusting Transparency & Layering (based on user-input).
+                                                                     -- 5: Flip TimeDomain to BeatTime.
+                                                                     -- 6: Adjusting Transparency & Layering (based on user-input).
       ["5: Adjust Alignment"] = "adj_align", -- Now with NO effect upon crossfades and region trimming???
                                                       -- Or, could we PRESERVE the absolute sample positions, lengths, etc., of overlaps and crossfades? <- Not a bad idea!
                                                       -- Thus, could offer:
                                                       -- 1: Preserve the current lengths and positions of the overlaps & fades.
                                                       -- 2: Re-calculate and re-adjust the overlaps & fades based on the new alignment setting.
                                                       -- 3: Only MOVE the regions, don't adjust region ends in any way!
+                                                      -- ...
+                                                      -- Also flip TimeDomain to BeatTime.
                                                       -- ... When I think about it, alignment is fundamentally a *sync position(s)* operation, no?
                                                       -- -> Moves them (SPs), then moves the region(s) to align with the tempo map.
       ["6: Manage Sync Positions"] = "man_sync_pos", -- Could include:
                                                             -- 1: Reset Sync Positions to nearest grid lines. (-Won't re-align regions!) -Good to invoke after manual nudging/placement of regions.
+                                                                  --> Also flips all TimeDomain to BeatTime?
                                                             -- 2: Add missing ones. -I suppose in situations where they were accidentally removed, or fell out of the visible range of a region, etc..
-                                                            -- 3: Remove all Sync Positions. (-Good if you want to just ditch them at a certain point; still, warn the user!)
+                                                                  --> Also flips all TimeDomain to BeatTime?
+                                                            -- 3: Remove all Sync Positions. (-Good if you want to just ditch them at a certain point; still, warn the user!) -Just SPs? -Doesn't alter TimeDomain? Hmm...
+                                                            -- 4: Flip all TimeDomains to BeatTime.
+                                                            -- 5: Flip all TimeDomains to AudioTime.
                                                             -- -> Note to the user: To reposition Sync Positions relative to Transient Markers,
                                                             -- please use "Option 5: Adjust Alignment" from the main window.
       ["7: Manage Transient Markers"] = "man_trans", -- Could include:
@@ -393,24 +452,32 @@ function factory () return function ()
 
     end
 
-    -- Define our (6) get_trans_analysis returned items *outside* the next scope:
-    local total_regions = 0 -- Counter for total regions processed.
-    local total_trans = 0 -- Counter for total transient markers processed.
-
-    local combined_discrepancies = 0 -- The combined (i.e. added-to/subtracted-to) sample amount of trans-markers-to-grid-lines discepancies.
-
-    local perfect_matches = 0 -- How many perfect trans-markers-to-grid-lines alignments there are.
-    local worst_case_trans_ahead = 0 -- The furtherest ahead trans-marker w/res to its nearest grid-line.
-    local worst_case_trans_lag = 0 -- The furtherest behind trans-marker w/res to its nearest grid-line.
+    -- Define our (11) get_trans_analysis returned items *outside* the next scope:
+    local total_regions
+    local total_trans
+    local total_trans_ahead
+    local total_trans_lag
+    local average_discrepancy
+    local average_trans_ahead
+    local average_trans_lag
+    local worst_trans_ahead
+    local worst_trans_lag
+    local perf_matches
+    local near_perf_matches
 
     if trans_exist then
 
       total_regions,
       total_trans,
-      combined_discrepancies,
-      perfect_matches,
-      worst_case_trans_ahead,
-      worst_case_trans_lag =
+      total_trans_ahead,
+      total_trans_lag,
+      average_discrepancy,
+      average_trans_ahead,
+      average_trans_lag,
+      worst_trans_ahead,
+      worst_trans_lag,
+      perf_matches,
+      near_perf_matches =
         get_trans_analysis(sel.regions:regionlist()) -- Give it the *current selection*, which is fine in this case.
 
     else -- No transient markers were detected for the selected regions...
@@ -430,23 +497,22 @@ function factory () return function ()
 
     end
 
-    -- IMPORTANT: establish our global (mis)alignment value(s):
-    local global_misalignment = combined_discrepancies / total_trans
     -- It's not crucial simply for analysis here... But to remain consistent with e.g. 'Align Globally',
     -- we should first ensure that the value used is a *whole sample* (positive or negative).
     -- Using this basic math, any already-whole integer sample amounts should remain the same:
-    local global_misalignment_round = global_misalignment >= 0 and math.floor(global_misalignment + 0.5) or math.ceil(global_misalignment - 0.5)
+    local average_discrepancy_round = average_discrepancy >= 0 and math.floor(average_discrepancy + 0.5) or math.ceil(average_discrepancy - 0.5)
 
-    print("global_misalignment: " .. global_misalignment) --------------------- debug!
-    print("global_misalignment_round: " .. global_misalignment_round) ---------------------
-    print("combined_discrepancies: " .. combined_discrepancies) ---------------------
-    print("worst_case_trans_ahead: " .. worst_case_trans_ahead) ---------------------
-    print("worst_case_trans_lag: " .. worst_case_trans_lag) ---------------------
+    print("global_misalignment: " .. average_discrepancy) --------------------- debug!
+    print("global_misalignment_round: " .. average_discrepancy_round) ---------------------
+    print("worst_trans_ahead: " .. worst_trans_ahead) ---------------------
+    print("worst_trans_lag: " .. worst_trans_lag) ---------------------
 
     -- Convert stuff for the popup:
-    local global_misalignment_ms = (global_misalignment_round / sample_rate) * 1000
-    local worst_case_trans_ahead_ms = (worst_case_trans_ahead / sample_rate) * 1000
-    local worst_case_trans_lag_ms = (worst_case_trans_lag / sample_rate) * 1000
+    local average_discrepancy_round_ms = (average_discrepancy_round / sample_rate) * 1000
+    local average_trans_ahead_ms = (average_trans_ahead / sample_rate) * 1000
+    local average_trans_lag_ms = (average_trans_lag / sample_rate) * 1000
+    local worst_trans_ahead_ms = (worst_trans_ahead / sample_rate) * 1000
+    local worst_trans_lag_ms = (worst_trans_lag / sample_rate) * 1000
 
     local lock_text = ""
 
@@ -456,7 +522,7 @@ function factory () return function ()
 
     local lag_ahead_text1 = "ahead by"
 
-    if global_misalignment_round < 0 then -- Some nice, conditional text. ~Great job!
+    if average_discrepancy_round > 0 then -- Some nice, conditional text. ~Great job!
       lag_ahead_text1 = "lagging by"
     end
 
@@ -467,27 +533,37 @@ function factory () return function ()
         "to grid-lines is %s %.2f ms (%d sample(s)).\n\n" ..
         "• Selected regions: %d" ..
         "%s" .. -- For the conditional 'are some regions locked' text.
-        "\n\n• Transient markers analyzed: %d\n" ..
+        "\n\n• Total transient markers: %d\n" ..
+        "• Total transient markers ahead: %d\n" ..
+        "• Total transient markers lagging: %d\n\n" ..
+        "• Average for ahead transients: %.2f ms (%.2f samples)\n" ..
+        "• Average for lagging transients: %.2f ms (%.2f samples)\n\n" ..
         "• Worst-case ahead transient: %.2f ms (%d samples)\n" ..
-        "• Worst-case lagging transient: %.2f ms (%d samples)\n" ..
-        "• Transient-marker-to-grid-line, near-perfect matches: %d",
+        "• Worst-case lagging transient: +%.2f ms (%d samples)\n\n" ..
+        "• Transient-marker-to-grid-line, near-perfect matches: %d\n" ..
+        "• Transient-marker-to-grid-line, perfect matches: %d",
         lag_ahead_text1,
-        global_misalignment_ms,
-        global_misalignment_round,
+        average_discrepancy_round_ms,
+        average_discrepancy_round,
         total_regions,
         lock_text,
         total_trans,
-        worst_case_trans_ahead_ms,
-        worst_case_trans_ahead,
-        worst_case_trans_lag_ms,
-        worst_case_trans_lag,
-        perfect_matches
+        total_trans_ahead,
+        total_trans_lag,
+        average_trans_ahead_ms,
+        average_trans_ahead,
+        average_trans_lag_ms,
+        average_trans_lag,
+        worst_trans_ahead_ms,
+        worst_trans_ahead,
+        worst_trans_lag_ms,
+        worst_trans_lag,
+        near_perf_matches,
+        perf_matches
       ),
       LuaDialog.MessageType.Info,
       LuaDialog.ButtonType.Close
     ):run()
-
-    goto show_main_dialog -- Return to the main/initial window.
 
   end
 
@@ -570,7 +646,7 @@ function factory () return function ()
     local total_regions = 0 -- Counter for number of selected regions processed.
 
     -- Now convert the desired ignore_thresh_ms to samples:
-    local ignore_thresh_samp = sample_rate * (ignore_thresh_ms / 1000) -- Convert to samples given the current project's SR.
+    ignore_thresh_samp = (ignore_thresh_ms / 1000) * sample_rate -- Convert to samples given the current project's SR.
 
     if erasure_choice == "add_to" or erasure_choice == "preserve" then
 
@@ -802,8 +878,8 @@ function factory () return function ()
     local combined_discrepancies = 0 -- The combined (i.e. added-to/subtracted-to) sample amount of TMs-to-grid-lines discepancies.
 
     local perfect_matches = 0 -- How many perfect TMs-to-grid-lines alignments there are.
-    local worst_case_trans_ahead = 0 -- The furthest ahead TM w/res to its nearest grid-line.
-    local worst_case_trans_lag = 0 -- The furthest behind TM w/res to its nearest grid-line.
+    local worst_trans_ahead = 0 -- The furthest ahead TM w/res to its nearest grid-line.
+    local worst_trans_lag = 0 -- The furthest behind TM w/res to its nearest grid-line.
 
     if trans_exist then
 
@@ -811,8 +887,8 @@ function factory () return function ()
       total_trans,
       combined_discrepancies,
       perfect_matches,
-      worst_case_trans_ahead,
-      worst_case_trans_lag =
+      worst_trans_ahead,
+      worst_trans_lag =
         get_trans_analysis(sel.regions:regionlist()) -- Give it the *current selection*, which is fine in this case.
 
     else -- No transient markers were detected for the selected regions...
@@ -841,8 +917,8 @@ function factory () return function ()
     print("global_misalignment: " .. global_misalignment) --------------------- debug!
     print("global_misalignment_round: " .. global_misalignment_round) ---------------------
     print("combined_discrepancies: " .. combined_discrepancies) ---------------------
-    print("worst_case_trans_ahead: " .. worst_case_trans_ahead) ---------------------
-    print("worst_case_trans_lag: " .. worst_case_trans_lag) ---------------------
+    print("worst_trans_ahead: " .. worst_trans_ahead) ---------------------
+    print("worst_trans_lag: " .. worst_trans_lag) ---------------------
 
     if global_misalignment_round > 1 or global_misalignment_round < -1 then -- Only reposition regions if they need to be *by more than 1 sample* in either direction!
 
@@ -921,8 +997,8 @@ function factory () return function ()
 
       -- Convert a bunch of other stuff for the popup... ....
       -- I had to confirm these next two on paper because they confused me:
-      local worst_case_trans_ahead_new = worst_case_trans_ahead - global_misalignment_round -- They DO work now though!
-      local worst_case_trans_lag_new = worst_case_trans_lag - global_misalignment_round -- (Unless they don't :P.)
+      local worst_case_trans_ahead_new = worst_trans_ahead - global_misalignment_round -- They DO work now though!
+      local worst_case_trans_lag_new = worst_trans_lag - global_misalignment_round -- (Unless they don't :P.)
       local worst_case_trans_ahead_new_ms = (worst_case_trans_ahead_new / sample_rate) * 1000
       local worst_case_trans_lag_new_ms = (worst_case_trans_lag_new / sample_rate) * 1000
 
@@ -1099,56 +1175,75 @@ function factory () return function ()
         end
       end
 
+      -- Get specifically the worst_trans_lag amount from our get_trans_analysis function. We'll use this in the
+      -- popup soon to increase protect_before_ms if it exceeds the default settings for crossfade_samp + protect_before_samp:
+      local total_regions,
+            total_trans,
+            combined_discrepancies,
+            perfect_matches,
+            worst_trans_ahead,
+            worst_trans_lag =
+              get_trans_analysis(sel.regions:regionlist()) -- Give it the *current selection*, which is fine in this case.
+
+      if worst_trans_lag > (crossfade_samp + protect_before_samp) then
+      end
+
       local split_align_cross_dialog = LuaDialog.Dialog(
         "Split, Align, & Crossfade",
         {
-        { type = "heading", title = ""},
-        { type = "label", title = ""},
-        { type = "dropdown",
-          key = "erasure_options",
-          title = "Options",
-          values = {
-          ["Option 1 - Preserve existing markers but add new ones where detected"] = "add_to",
-          ["Option 2 - Don't add ANY new markers to regions with existing markers"] = "preserve",
-          ["Option 3 - Erase all existing transient markers and generate new ones"] = "erase"
-          }
-        },
-        { type = "heading", title = "What \"Misalignment Percentage\" would you like to use?" },
+        { type = "heading", title = "Split Setting:"},
+        { type = "label", title = "How much guaranteed time (in ms) should there be between"},
+        { type = "label", title = "the end of an overlap/crossfade and a transient marker?"},
+        { type = "number", key = "protect_before_ms", title = "Protected ms Before",  min = 0, max = 1000, step = 1, digits = 1, default = protect_before_ms }, ----- What does "step" do exactly? Hmm...
+        { type = "label", title = ""}, -- Spacer.
+        { type = "heading", title = "Alignment Setting:"},
+        { type = "label", title = "What \"Misalignment Percentage\" would you like to use?" },
         { type = "label", title = "E.G.: 0% is full transient-marker-to-grid-line alignment." },
         { type = "label", title = "Conversely, setting 100% won't reposition the selection at all." },
         { type = "number", key = "misalign_percent", title = "Misalignment Percentage",  min = -250, max = 250, step = 1, digits = 0, default = misalign_percent },
-        -- This next one might not be good or in anyway 'appealing'?....
-        -- I suppose *globally-aligned* transients should have approx. equal amounts TMs *before* and *after* grid lines, no?
-        -- 'Cause if all (or most) were either before or after, then a negative value here would be 'a weird equivalent' to simply *nudging*:
-        { type = "label", title = "Note that you can also use a negative percentage as well as" },
-        { type = "label", title = "one above 100% to make alignment worse (-250 to +250%)." },
-        { type = "label", title = "~This can be used for creative effect." } ------- affect?
+        -- I suppose *globally-aligned* transients should have approx. equal amounts of TMs *before* and *after* grid lines, no?
+        -- 'Cause if all (or most) were either before or after, then a negative value here would be a 'weird equivalent' to simply *nudging*:
+        { type = "label", title = "Note that you can also use a negative percentage (as well as" },
+        { type = "label", title = "one above 100%) to make alignment worse (-250 to +250%)." },
+        { type = "label", title = "~This range can be used for creative effect." }, ------- affect?
+        { type = "label", title = ""}, -- Spacer.
+        { type = "heading", title = "Crossfade Settings:"},
+        { type = "label", title = "How long should generated overlaps/crossfades be?" },
+        { type = "number", key = "crossfade_ms", title = "Crossfade Length",  min = 0.1, max = 1000, step = 1, digits = 1, default = crossfade_ms }, ------------
+        { type = "dropdown",
+          key = "fade_shape",
+          title = "Shape",
+          values = {
+            ["1: Linear"] = "FadeLinear",
+            ["2: Constant Power"] = "FadeConstantPower",
+            ["3: Symmetric"] = "FadeSymmetric",
+            ["4: Slow"] = "FadeSlow",
+            ["5: Fast"] = "FadeFast"
+          },
+          default = "2: Constant Power"
+        },
+        { type = "label", title = ""} -- Spacer.
         }
       )
     
       local split_align_cross_result = split_align_cross_dialog:run()
-      if not split_align_cross_result then return end
-    
-      misalign_factor = split_align_cross_result["align_strength"] -- -100 to +100 value; mutates align_strength accordingly. -----------
-      local align_strength_frac = align_strength / 100 -- Mutate to a value between -1 and 1.
+      if not split_align_cross_result then goto show_main_dialog end -- Go back to main dialog.
 
-      local split_align_cross_result = split_align_cross_dialog:run()
-      if not split_align_cross_result then return end
-    
-      erasure_choice = tostring(split_align_cross_result["erasure_options"]) -- Establish the erasure option chosen.
-      ignore_thresh_ms = split_align_cross_result["ignore_thresh_ms"] -- Set the chosen ms value.
+      -- Establish (and convert) user choices:
+      protect_before_ms = split_align_cross_result["protect_before_ms"]
+      protect_before_samp = (protect_before_ms / 1000) * sample_rate
+      misalign_percent = split_align_cross_result["misalign_percent"] -- Mutates misalign_percent accordingly.
+      misalign_frac = misalign_percent / 100 -- Mutate to a value between -2.50 and +2.50.
+      crossfade_ms = split_align_cross_result["crossfade_ms"]
+      crossfade_samp = (crossfade_ms / 1000) * sample_rate 
+      fade_shape = split_align_cross_result["fade_shape"]
+
+      print(protect_before_samp) --------------------------------
+      print(misalign_frac)
+      print(crossfade_samp)
+      print(fade_shape)
 
     end
-
-    -- User-defined variables:
-    --[[
-    protect_before_ms
-    align_strength
-    crossfade_ms
-    fade_shape_same_audio
-    fade_shape_diff_audio
-    ]]
-
 
 
 
@@ -1504,7 +1599,7 @@ function factory () return function ()
         "Namely, it aides in the better alignment of percussive elements to the existing tempo map of a project.  " ..
         "This script does that by giving you various individual editing tools (i.e. \"Options\") " ..
         "that you can use in sequence, or in whichever order best suits your material and/or workflow.  " ..
-        "Detailed descriptions of each available editing option can be accessed by returning to the " ..
+        "Detailed descriptions of each available editing option can be accessed by returning to the " .. ------------------------
         "main 'Info' popup, and selecting \"Option 2: All editing options\".\n\n" ..
         "Currently, what built-in tools does Ardour have for the same purpose?\n\n" ..
         "       As of the end of 2026, Ardour (v9) includes a built-in tool called \"Rhythm Ferret\" " ..
