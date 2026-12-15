@@ -10,6 +10,16 @@ ardour {
 
 function factory () return function ()
 
+--[[
+MAJOR REQUIREMENTS:
+
+1. Get superclock_at and grid() bindings (-and maybe more?) available to 'optimized'/regular builds of Ardour.
+2. Get Transient Markers to SAVE after quitting and reopening a session.
+3. Get Sync Positions to respect tempo changes (static/ramps/etc.).
+4. ?
+
+]]
+
   -----------------------------------------------------------
   -----------------------------------------------------------
   -------------- Define User/Default Settings ---------------
@@ -37,16 +47,18 @@ function factory () return function ()
   -- during spliting and 'crossfade' operations.(?) -We'll convert this to samples later as well:
   local protect_before_ms = 3 -- Value in ms.
   local protect_before_samp = (protect_before_ms / 1000) * sample_rate -- Establishing now to check against worst_trans_lag during Split, Align, & Cross...
+  local protect_before_samp_round = protect_before_samp >= 0 and math.floor(protect_before_samp + 0.5) or math.ceil(protect_before_samp - 0.5)
 
   -- 'Granular Alignment'-related:
   -- The default percentage used for the "off-ness" value.
   local misalign_percent = 10 -- -250 to +250 acceptable.
-  local misalign_frac -- Will be mutated and used later to convert misalign_percent into a number between -2.50 and +2.50.
+  local misalign_frac = misalign_percent / 100 -- Will mutate later if necessary; max. range = -2.50 to +2.50. ----------- Not really needed up here (-not yet at least).
 
   -- Fade/Crossfade related:
   -- ms amount to overlap and cross-fade regions by:
   local crossfade_ms = 10 -- Value in ms.
   local crossfade_samp = (crossfade_ms / 1000) * sample_rate -- Establishing now to check against worst_trans_lag during Split, Align, & Cross...
+  local crossfade_samp_round = crossfade_samp >= 0 and math.floor(crossfade_samp + 0.5) or math.ceil(crossfade_samp - 0.5)
   -- Either: FadeLinear, FadeConstantPower, FadeSymmetric, FadeSlow, or FadeFast.
   -- -Probably don't include alternatives as dd-menu items? Hmm... -------------------------
   --local fade_shape_same_audio = "FadeLinear"
@@ -405,7 +417,8 @@ function factory () return function ()
       ["7: Manage Transient Markers"] = "man_trans", -- Could include:
                                                                -- 1: Move all transient markers. (-Might be nice to reposition them all slightly, if desired.)
                                                                -- 2: Clear all transient markers, and warn the user about lost data, etc.!
-                                                               -- 3: ? -Anything else?
+                                                               -- 3: Share transient markers across selected regions. (-BTW: Prob. best to NOT do a similar thing for SPs. -TMs can be alone, but SPs shouldn't!(?))
+                                                               -- 4: ? -Anything else?
       ["8: Manage Overlaps & Crossfades"] = "man_overlap_cross", -- This would *'amend'/alter* existing overlaps in terms of lengths, shapes, and positions relative to SPs and/or TMs.
       
       --["Option 8: Manage Transparency & Layering"] = "man_layer", -- Should be able to quickly undo layering changes one chose beforehand without affecting anything else! ...
@@ -876,35 +889,7 @@ function factory () return function ()
 
     end
 
-    -- Define our (11) get_trans_analysis returned items *outside* the next scope:
-    local total_regions
-    local total_trans
-    local total_trans_ahead
-    local total_trans_lag
-    local average_discrepancy
-    local average_trans_ahead
-    local average_trans_lag
-    local worst_trans_ahead
-    local worst_trans_lag
-    local perf_matches
-    local near_perf_matches
-
-    if trans_exist then
-
-      total_regions,
-      total_trans,
-      total_trans_ahead,
-      total_trans_lag,
-      average_discrepancy,
-      average_trans_ahead,
-      average_trans_lag,
-      worst_trans_ahead,
-      worst_trans_lag,
-      perf_matches,
-      near_perf_matches =
-        get_trans_analysis(sel.regions:regionlist()) -- Give it the *current selection*, which is fine in this case.
-
-    else -- No transient markers were detected for the selected regions...
+    if not trans_exist then
 
       LuaDialog.Message(
         "No existing transient markers!",
@@ -920,6 +905,19 @@ function factory () return function ()
       goto show_main_dialog -- Return to the main/initial window.
 
     end
+
+    local total_regions,
+          total_trans,
+          total_trans_ahead,
+          total_trans_lag,
+          average_discrepancy,
+          average_trans_ahead,
+          average_trans_lag,
+          worst_trans_ahead,
+          worst_trans_lag,
+          perf_matches,
+          near_perf_matches =
+            get_trans_analysis(sel.regions:regionlist()) -- Give it the *current selection*, which is fine in this case.
 
     local average_discrepancy_round = average_discrepancy >= 0 and math.floor(average_discrepancy + 0.5) or math.ceil(average_discrepancy - 0.5)
 
@@ -998,11 +996,12 @@ function factory () return function ()
       local new_worst_trans_ahead_ms = (new_worst_trans_ahead / sample_rate) * 1000
       local new_worst_trans_lag_ms = (new_worst_trans_lag / sample_rate) * 1000
 
+      -- Create conditional text:
       local lock_text = ""
 
       if some_region_locked then
         if lock_option == "unlock_lock" then
-          lock_text = tostring("\n• Positionally-locked regions restored: " .. locked_regions) -- locked_regions is a counter now.
+          lock_text = tostring("\n• Positionally-locked regions restored: " .. locked_regions)
         elseif lock_option == "unlock" then
           lock_text = tostring("\n• Unlocked regions: " .. locked_regions)
         end
@@ -1011,7 +1010,7 @@ function factory () return function ()
       local lag_ahead_text1 = "ahead by"
       local lag_ahead_text2 = "pushed backward"
 
-      if average_discrepancy_round > 0 then -- Some nice, conditional text. ~Great job!
+      if average_discrepancy_round > 0 then
         lag_ahead_text1 = "lagging by"
         lag_ahead_text2 = "brought forward"
       end
@@ -1065,15 +1064,7 @@ function factory () return function ()
 
       else -- Repositioning failed; -SUPER unlikely...
 
-        LuaDialog.Message(
-          "Unable to move!",
-          string.format(
-            "This script was unable to reposition one or\n" ..
-            "more regions.  Please use Undo to undo the action?" ----------------------------------- Still need to wrap in reversible...
-          ),
-          LuaDialog.MessageType.Info,
-          LuaDialog.ButtonType.Close
-        ):run()
+        print("-Something went wrong! -Repositioning failed!") ------------- debug!
 
       end
 
@@ -1108,13 +1099,12 @@ function factory () return function ()
   if main_editing_option == "split_align_cross" then
 
     local trans_exist = false -- Basic check to bypass main loop if no TMs are present.
-    local some_region_has_multi_trans = false -- Need to detect if at least one selected region has
-                                              -- *multiple TMs*. -Otherwise, no splitting can take place! -> Then recommend to use 'Adjust Alignment' or w/e.
+
     local no_tm_regions_counter = 0 -- Counters...
     local single_tm_regions_counter = 0
-    local multi_tm_regions_counter = 0
-
-    local some_region_locked = false
+    local multi_tm_regions_counter = 0 -- Need to detect if at least one selected region has *multiple TMs*. -Otherwise,
+                                       -- no splitting can take place! -> Then recommend to use 'Adjust Alignment' or w/e.
+    local some_region_locked = false -- Not entirely necessary; could use 'if #locked_regions_table > 0 then'...
     local locked_regions_table = {}
     local locked_regions = 0 -- Counter.
 
@@ -1130,7 +1120,6 @@ function factory () return function ()
         single_tm_regions_counter = single_tm_regions_counter + 1
       elseif #user_transients > 1 then
         trans_exist = true
-        some_region_has_multi_trans = true
         multi_tm_regions_counter = multi_tm_regions_counter + 1
       end
 
@@ -1157,7 +1146,7 @@ function factory () return function ()
 
       goto show_main_dialog -- Return to the main/initial window.
 
-    elseif not some_region_has_multi_trans then
+    elseif multi_tm_regions_counter == 0 then
 
       LuaDialog.Message(
         "No regions with multiple transient markers!",
@@ -1174,7 +1163,7 @@ function factory () return function ()
 
       goto show_main_dialog -- Return to the main/initial window.
 
-    elseif some_region_has_multi_trans then -- Being explicit.
+    elseif multi_tm_regions_counter >= 1 then -- Being explicit.(?)
 
       local lock_option
       if some_region_locked then
@@ -1185,24 +1174,42 @@ function factory () return function ()
       end
 
       -- Get specifically the worst_trans_lag amount from our get_trans_analysis function. We'll use this in the
-      -- popup soon to increase protect_before_ms if it exceeds the default settings for crossfade_samp + protect_before_samp:
+      -- popup soon to increase protect_before_ms IF it exceeds the default settings for crossfade_samp + protect_before_samp:
       local total_regions,
             total_trans,
-            combined_discrepancies,
-            perfect_matches,
+            total_trans_ahead,
+            total_trans_lag,
+            average_discrepancy,
+            average_trans_ahead,
+            average_trans_lag,
             worst_trans_ahead,
-            worst_trans_lag =
+            worst_trans_lag,
+            perf_matches,
+            near_perf_matches =
               get_trans_analysis(sel.regions:regionlist()) -- Give it the *current selection*, which is fine in this case.
 
-      if worst_trans_lag > (crossfade_samp + protect_before_samp) then
+      -- I just realized that NONE of this (below) matters, because this is the MINIMUM and *this script* will add more time if needed!
+      -- I.e., this script will make certain protect_before_samp_round amounts LONGER *if required* to keep a SP visible(!):
+      --[[
+      -- Establish static, minimum lengths for the 'protected' space before a TM:
+      --local protect_before_min_samp = 0 -- Set these *minimums* to default at 0, and only mutate later if 'necessary'...
+      local protect_before_min_ms = 0
+      -- Now, ensure that an added SP will have space to exist on the region!  If the worst-case-lagging-TM-region would be too short 
+      -- (again, based on the deafults for crossfade_samp + protect_before_samp), then we MUST INSIST it be shorter!
+      -- But wait... Do this universally? -Or make it so only when necessary? Hmm.....
+      -- worst_trans_lag SHOULD be *positive* here:
+      if worst_trans_lag + 100 >= (crossfade_samp + protect_before_samp_round) then -- Subtracted (an arbitrary) 100 samples to avoid scenarios where the added SP would be 'right at the start' of a region.
+        protect_before_samp_round = worst_trans_lag - crossfade_samp + 100 -- Add another, arbitary 100 samples for this same reason^.(?) (-Won't be consistent for different SRs, but w/e.) ------------------
+        protect_before_min_ms = (protect_before_samp_round / sample_rate) * 1000 -- Convert BACK to (the NEW) protect_before_ms for the popup...
       end
+      ]]
 
       local split_align_cross_dialog = LuaDialog.Dialog(
         "Split, Align, & Crossfade",
         {
         { type = "heading", title = "Split Setting:"},
-        { type = "label", title = "How much guaranteed time (in ms) should there be between"},
-        { type = "label", title = "the end of an overlap/crossfade and a transient marker?"},
+        { type = "label", title = "How much guaranteed, minimum time (in ms) should there be between"},
+        { type = "label", title = "the end of an overlap/crossfade and the onset of a transient marker?"},
         { type = "number", key = "protect_before_ms", title = "Protected ms Before",  min = 0, max = 1000, step = 1, digits = 1, default = protect_before_ms }, ----- What does "step" do exactly? Hmm...
         { type = "label", title = ""}, -- Spacer.
         { type = "heading", title = "Alignment Setting:"},
@@ -1239,18 +1246,24 @@ function factory () return function ()
       if not split_align_cross_result then goto show_main_dialog end -- Go back to main dialog.
 
       -- Establish (and convert) user choices:
-      protect_before_ms = split_align_cross_result["protect_before_ms"]
-      protect_before_samp = (protect_before_ms / 1000) * sample_rate
-      misalign_percent = split_align_cross_result["misalign_percent"] -- Mutates misalign_percent accordingly.
-      misalign_frac = misalign_percent / 100 -- Mutate to a value between -2.50 and +2.50.
-      crossfade_ms = split_align_cross_result["crossfade_ms"]
-      crossfade_samp = (crossfade_ms / 1000) * sample_rate 
-      fade_shape = split_align_cross_result["fade_shape"]
+      protect_before_ms_choice = split_align_cross_result["protect_before_ms"]
+      if protect_before_ms_choice ~= protect_before_ms then -- Mutate all accordingly...
+        protect_before_samp = (protect_before_ms_choice / 1000) * sample_rate
+        protect_before_samp_round = protect_before_samp >= 0 and math.floor(protect_before_samp + 0.5) or math.ceil(protect_before_samp - 0.5)
+      end
 
-      print(protect_before_samp) --------------------------------
-      print(misalign_frac)
-      print(crossfade_samp)
-      print(fade_shape)
+      misalign_percent_choice = split_align_cross_result["misalign_percent"] -- Mutates misalign_percent accordingly.
+      if misalign_percent_choice ~= misalign_percent then -- Placing in an 'if ... then' for consistency...
+        misalign_frac = misalign_percent_choice / 100 -- Mutate to a value between -2.50 and +2.50.
+      end
+
+      crossfade_ms_choice = split_align_cross_result["crossfade_ms"]
+      if crossfade_ms_choice ~= crossfade_ms then
+        crossfade_samp = (crossfade_ms_choice / 1000) * sample_rate
+        crossfade_samp_round = crossfade_samp >= 0 and math.floor(crossfade_samp + 0.5) or math.ceil(crossfade_samp - 0.5)
+      end
+
+      fade_shape = split_align_cross_result["fade_shape"]
 
     end
 
