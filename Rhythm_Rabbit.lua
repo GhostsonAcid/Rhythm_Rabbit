@@ -148,7 +148,7 @@ function factory () return function ()
     local beat_div = grid_divisions > 0 and grid_divisions or 1
 
     if grid_divisions == 0 then
-        print("-Unsupported grid type!") ---------------------- debug!
+        print("-Unsupported grid type!") ---------------------- debug! -Need at all?
         return
     end
 
@@ -502,17 +502,21 @@ function factory () return function ()
     -- Using this basic math, any already-whole integer sample amounts should remain the same:
     local average_discrepancy_round = average_discrepancy >= 0 and math.floor(average_discrepancy + 0.5) or math.ceil(average_discrepancy - 0.5)
 
-    print("global_misalignment: " .. average_discrepancy) --------------------- debug!
-    print("global_misalignment_round: " .. average_discrepancy_round) ---------------------
-    print("worst_trans_ahead: " .. worst_trans_ahead) ---------------------
-    print("worst_trans_lag: " .. worst_trans_lag) ---------------------
-
     -- Convert stuff for the popup:
     local average_discrepancy_round_ms = (average_discrepancy_round / sample_rate) * 1000
-    local average_trans_ahead_ms = (average_trans_ahead / sample_rate) * 1000
-    local average_trans_lag_ms = (average_trans_lag / sample_rate) * 1000
+
+    local average_trans_ahead_round = average_trans_ahead >= 0 and math.floor(average_trans_ahead + 0.5) or math.ceil(average_trans_ahead - 0.5)
+    local average_trans_ahead_round_ms = (average_trans_ahead_round / sample_rate) * 1000
+    local average_trans_lag_round = average_trans_lag >= 0 and math.floor(average_trans_lag + 0.5) or math.ceil(average_trans_lag - 0.5)
+    local average_trans_lag_round_ms = (average_trans_lag_round / sample_rate) * 1000
+
     local worst_trans_ahead_ms = (worst_trans_ahead / sample_rate) * 1000
     local worst_trans_lag_ms = (worst_trans_lag / sample_rate) * 1000
+
+    print("global_misalignment: " .. average_discrepancy) --------------------- debug!
+    print("average_discrepancy_round: " .. average_discrepancy_round) ---------------------
+    print("worst_trans_ahead: " .. worst_trans_ahead) ---------------------
+    print("worst_trans_lag: " .. worst_trans_lag) ---------------------
 
     local lock_text = ""
 
@@ -520,8 +524,8 @@ function factory () return function ()
       lock_text = tostring("\n• Positionally-locked regions: " .. locked_regions)
     end
 
-    local lag_ahead_text1 = "ahead by"
-
+    local lag_ahead_text1 = "ahead by" ---------------------- Change to "early by"? -Need it to make more sense given the *negative* sign!
+                                                                                    -- -Which I'd like to keep here out of consistency.(?)
     if average_discrepancy_round > 0 then -- Some nice, conditional text. ~Great job!
       lag_ahead_text1 = "lagging by"
     end
@@ -529,19 +533,19 @@ function factory () return function ()
     LuaDialog.Message(
       "Transient Marker Analysis Results",
       string.format(
-        "• The average misalignment of transient-markers\n" ..
-        "to grid-lines is %s %.2f ms (%d sample(s)).\n\n" ..
-        "• Selected regions: %d" ..
+        "• The average misalignment of transient-markers (TMs)\n" ..
+        "to grid-lines (GLs) is %s %.2f ms (%d sample(s)).\n\n" ..
+        "• Total selected regions: %d" ..
         "%s" .. -- For the conditional 'are some regions locked' text.
         "\n\n• Total transient markers: %d\n" ..
         "• Total transient markers ahead: %d\n" ..
         "• Total transient markers lagging: %d\n\n" ..
-        "• Average for ahead transients: %.2f ms (%.2f samples)\n" ..
-        "• Average for lagging transients: %.2f ms (%.2f samples)\n\n" ..
-        "• Worst-case ahead transient: %.2f ms (%d samples)\n" ..
+        "• Ahead transients average: %.2f ms (%d samples)\n" ..
+        "• Worst-case ahead transient: %.2f ms (%d samples)\n\n" ..
+        "• Lagging transients average: +%.2f ms (%d samples)\n" ..
         "• Worst-case lagging transient: +%.2f ms (%d samples)\n\n" ..
-        "• Transient-marker-to-grid-line, near-perfect matches: %d\n" ..
-        "• Transient-marker-to-grid-line, perfect matches: %d",
+        "• Perfect TM-to-GL matches: %d\n" ..
+        "• Near-perfect TM-to-GL matches (within %d samples): %d\n",
         lag_ahead_text1,
         average_discrepancy_round_ms,
         average_discrepancy_round,
@@ -550,16 +554,17 @@ function factory () return function ()
         total_trans,
         total_trans_ahead,
         total_trans_lag,
-        average_trans_ahead_ms,
-        average_trans_ahead,
-        average_trans_lag_ms,
-        average_trans_lag,
+        average_trans_ahead_round_ms,
+        average_trans_ahead_round,
         worst_trans_ahead_ms,
         worst_trans_ahead,
+        average_trans_lag_round_ms,
+        average_trans_lag_round,
         worst_trans_lag_ms,
         worst_trans_lag,
-        near_perf_matches,
-        perf_matches
+        perf_matches,
+        near_perf_match_thresh_samp_round,
+        near_perf_matches
       ),
       LuaDialog.MessageType.Info,
       LuaDialog.ButtonType.Close
@@ -871,24 +876,32 @@ function factory () return function ()
 
     end
 
-    -- Define our (6) get_trans_analysis returned items *outside* the next scope:
-    local total_regions = 0 -- Counter for total regions processed.
-    local total_trans = 0 -- Counter for total transient markers processed.
-
-    local combined_discrepancies = 0 -- The combined (i.e. added-to/subtracted-to) sample amount of TMs-to-grid-lines discepancies.
-
-    local perfect_matches = 0 -- How many perfect TMs-to-grid-lines alignments there are.
-    local worst_trans_ahead = 0 -- The furthest ahead TM w/res to its nearest grid-line.
-    local worst_trans_lag = 0 -- The furthest behind TM w/res to its nearest grid-line.
+    -- Define our (11) get_trans_analysis returned items *outside* the next scope:
+    local total_regions
+    local total_trans
+    local total_trans_ahead
+    local total_trans_lag
+    local average_discrepancy
+    local average_trans_ahead
+    local average_trans_lag
+    local worst_trans_ahead
+    local worst_trans_lag
+    local perf_matches
+    local near_perf_matches
 
     if trans_exist then
 
       total_regions,
       total_trans,
-      combined_discrepancies,
-      perfect_matches,
+      total_trans_ahead,
+      total_trans_lag,
+      average_discrepancy,
+      average_trans_ahead,
+      average_trans_lag,
       worst_trans_ahead,
-      worst_trans_lag =
+      worst_trans_lag,
+      perf_matches,
+      near_perf_matches =
         get_trans_analysis(sel.regions:regionlist()) -- Give it the *current selection*, which is fine in this case.
 
     else -- No transient markers were detected for the selected regions...
@@ -908,19 +921,9 @@ function factory () return function ()
 
     end
 
-    -- IMPORTANT: establish our global (mis)alignment value(s):
-    local global_misalignment = combined_discrepancies / total_trans
-    -- BUT, first we need to ensure that the value used is a *whole sample* (positive or negative).
-    -- Using this basic math, any already-whole integer sample amounts should remain the same:
-    local global_misalignment_round = global_misalignment >= 0 and math.floor(global_misalignment + 0.5) or math.ceil(global_misalignment - 0.5)
+    local average_discrepancy_round = average_discrepancy >= 0 and math.floor(average_discrepancy + 0.5) or math.ceil(average_discrepancy - 0.5)
 
-    print("global_misalignment: " .. global_misalignment) --------------------- debug!
-    print("global_misalignment_round: " .. global_misalignment_round) ---------------------
-    print("combined_discrepancies: " .. combined_discrepancies) ---------------------
-    print("worst_trans_ahead: " .. worst_trans_ahead) ---------------------
-    print("worst_trans_lag: " .. worst_trans_lag) ---------------------
-
-    if global_misalignment_round > 1 or global_misalignment_round < -1 then -- Only reposition regions if they need to be *by more than 1 sample* in either direction!
+    if average_discrepancy_round > 1 or average_discrepancy_round < -1 then -- Only reposition regions if they need to be *by more than 1 sample* in either direction!
 
       local lock_option
       if some_region_locked then
@@ -944,7 +947,7 @@ function factory () return function ()
       for region in sel.regions:regionlist ():iter () do
 
         local region_position = region:position():samples()
-        local new_region_position = region_position + global_misalignment_round -- May adjust the region_position *positively or negatively*.
+        local new_region_position = region_position - average_discrepancy_round -- May adjust the region_position *positively or negatively*.
 
         region:set_position(Temporal.timepos_t(new_region_position)) -- Have to wrap in "Temporal.timepos_t"; doesn't take samples directly; also requires whole integer.
 
@@ -957,27 +960,19 @@ function factory () return function ()
 
       end
 
-      -- Potential beginnings of code for looping repositioning until no more movements would make sense...
-      -- Don't want to deal with right now though... -_____-
-      -- Would probably be insanely complex, mutating terms, adding repositioning amounts, etc., etc...
-      --[[
-      local total_regions_new,
-            total_trans_new,
-            combined_discrepancies_new,
-            perfect_matches_new,
-            worst_case_trans_ahead_new,
-            worst_case_trans_lag_new =
-        get_trans_analysis(sel.regions:regionlist()) -- Give it the *current selection*, which is fine in this case.
-
-      local global_misalignment_new = combined_discrepancies_new / total_trans_new
-      local global_misalignment_round_new = global_misalignment_new >= 0 and math.floor(global_misalignment_new + 0.5) or math.ceil(global_misalignment_new - 0.5)
-
-      -- Means that global_misalignment_new is somewhere between -0.5 and 0.5 (-before rounding), -too small to care about.
-      -- We analyze and move until the best possible global alignment is reached, which in some cases
-      if global_misalignment_round_new > 1 or global_misalignment_round_new < -1 then
-        goto rescan
-      else
-      --]]
+      -- Now re-run the function to gather *new* data:
+      local new_total_regions,
+            new_total_trans,
+            new_total_trans_ahead, -- Use for popup.
+            new_total_trans_lag, -- Use for popup.
+            new_average_discrepancy, -- Should = 0, so don't incl? Wait... maybe later to just ask the user about re-running global alignment if is does NOT = 0. ------------
+            new_average_trans_ahead, -- Use for popup.
+            new_average_trans_lag, -- Use for popup.
+            new_worst_trans_ahead, -- Use for popup.
+            new_worst_trans_lag, -- Use for popup.
+            new_perf_matches, -- Use for popup.
+            new_near_perf_matches = -- Use for popup.
+              get_trans_analysis(sel.regions:regionlist())
 
       -- Now re-lock whatever regions accordingly:
       if lock_option == "unlock_lock" then
@@ -990,17 +985,18 @@ function factory () return function ()
         end
       end
 
-      -- Convert global_misalignment_round to ms for the popups:
-      local global_misalignment_ms = (global_misalignment_round / sample_rate) * 1000
-      local global_misalignment_ms_inv = global_misalignment_ms * -1
-      local global_misalignment_inv = global_misalignment_round * -1
+      -- Convert stuff for the popup:
+      local average_discrepancy_round_inv = average_discrepancy_round * -1
+      local average_discrepancy_round_ms = (average_discrepancy_round / sample_rate) * 1000
+      local average_discrepancy_round_ms_inv = average_discrepancy_round_ms * -1
 
-      -- Convert a bunch of other stuff for the popup... ....
-      -- I had to confirm these next two on paper because they confused me:
-      local worst_case_trans_ahead_new = worst_trans_ahead - global_misalignment_round -- They DO work now though!
-      local worst_case_trans_lag_new = worst_trans_lag - global_misalignment_round -- (Unless they don't :P.)
-      local worst_case_trans_ahead_new_ms = (worst_case_trans_ahead_new / sample_rate) * 1000
-      local worst_case_trans_lag_new_ms = (worst_case_trans_lag_new / sample_rate) * 1000
+      local new_average_trans_ahead_round = new_average_trans_ahead >= 0 and math.floor(new_average_trans_ahead + 0.5) or math.ceil(new_average_trans_ahead - 0.5)
+      local new_average_trans_ahead_round_ms = (new_average_trans_ahead_round / sample_rate) * 1000
+      local new_average_trans_lag_round = new_average_trans_lag >= 0 and math.floor(new_average_trans_lag + 0.5) or math.ceil(new_average_trans_lag - 0.5)
+      local new_average_trans_lag_round_ms = (new_average_trans_lag_round / sample_rate) * 1000
+
+      local new_worst_trans_ahead_ms = (new_worst_trans_ahead / sample_rate) * 1000
+      local new_worst_trans_lag_ms = (new_worst_trans_lag / sample_rate) * 1000
 
       local lock_text = ""
 
@@ -1015,7 +1011,7 @@ function factory () return function ()
       local lag_ahead_text1 = "ahead by"
       local lag_ahead_text2 = "pushed backward"
 
-      if global_misalignment_round < 0 then -- Some nice, conditional text. ~Great job!
+      if average_discrepancy_round > 0 then -- Some nice, conditional text. ~Great job!
         lag_ahead_text1 = "lagging by"
         lag_ahead_text2 = "brought forward"
       end
@@ -1025,30 +1021,43 @@ function factory () return function ()
         LuaDialog.Message(
           "Repositioning successful!",
           string.format(
-            "• The average misalignment of transients to grid\n" ..
-            "lines was %s %.2f ms (%d sample(s)).\n" ..
+            "• The average misalignment of transient-markers (TMs) to\n" ..
+            "grid-lines (GLs) was %s %.2f ms (%d sample(s)).\n" ..
             "The selection has now been %s by\n" ..
             "%.2f ms (%d sample(s)) to counteract this.\n\n" ..
-            "• Repositioned/selected regions: %d" ..
+            "• Total selected/repositioned regions: %d" ..
             "%s" .. -- Locked-regions-related text...
-            "\n\n• Number of transient markers analyzed: %d\n" ..
-            "• Current worst-case ahead transient: %.2f ms (%d samples)\n" ..
-            "• Current worst-case lagging transient: %.2f ms (%d samples)\n" ..
-            "• Number of perfect, transient-to-grid-line alignments: %d\n",
+            "\n\n• Total transient markers: %d\n" ..
+            "• New total transient markers ahead: %d\n" ..
+            "• New total transient markers lagging: %d\n\n" ..
+            "• New ahead transients average: %.2f ms (%.2f samples)\n" ..
+            "• New worst-case ahead transient: %.2f ms (%d samples)\n\n" ..
+            "• New lagging transients average: %.2f ms (%.2f samples)\n" ..
+            "• New worst-case lagging transient: %.2f ms (%d samples)\n\n" ..
+            "• New perfect TM-to-GL matches: %d\n" ..
+            "• New near-perfect TM-to-GL matches (within %d samples): %d\n",
             lag_ahead_text1,
-            global_misalignment_ms,
-            global_misalignment_round,
+            average_discrepancy_round_ms,
+            average_discrepancy_round,
             lag_ahead_text2,
-            global_misalignment_ms_inv,
-            global_misalignment_inv,
-            total_regions,
-            lock_text, -------------------
+            average_discrepancy_round_ms_inv, -- 'Inverted' value here to make it make sense, of course...
+            average_discrepancy_round_inv, -- This one too.
+            total_regions, -- Total before is still the same as total 'new'/after...
+            lock_text,
             total_trans,
-            worst_case_trans_ahead_new_ms,
-            worst_case_trans_ahead_new,
-            worst_case_trans_lag_new_ms,
-            worst_case_trans_lag_new,
-            perfect_matches ------------------------ Not accurate currently. -Must be mutated.
+            new_total_trans_ahead,
+            new_total_trans_lag,
+            new_average_trans_ahead_round_ms,
+            new_average_trans_ahead_round,
+            new_worst_trans_ahead_ms,
+            new_worst_trans_ahead,
+            new_average_trans_lag_round_ms,
+            new_average_trans_lag_round,
+            new_worst_trans_lag_ms,
+            new_worst_trans_lag,
+            new_perf_matches,
+            near_perf_match_thresh_samp_round, -- Specify threshold amount in samples.
+            new_near_perf_matches
           ),
           LuaDialog.MessageType.Info,
           LuaDialog.ButtonType.Close
@@ -1068,7 +1077,7 @@ function factory () return function ()
 
       end
 
-    else -- Means that global_misalignment is somewhere between -0.5 and 0.5 (-before rounding), -too small to care about.  If we instead *allowed*
+    else -- Means that average_discrepancy_round is somewhere between -0.5 and 0.5 (-before rounding), -too small to care about.  If we instead *allowed*
          -- for repositioning in these cases, we could shift the selection forward a sample, and then backward a sample *indefinitely* ... -___-
       LuaDialog.Message(
         "No movement required!",
