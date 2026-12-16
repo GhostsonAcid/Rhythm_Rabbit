@@ -116,7 +116,7 @@ MAJOR REQUIREMENTS:
     local temp_trans_mark = absolute_end_samp - 3 -- Minus 3 samples, just to be safe.
 
     region:add_transient(temp_trans_mark) -- Add a temporary transient marker at this absolute position (in samples).
-    print("Our temporary transient marker temp_trans_mark: " .. temp_trans_mark) ------------------------ Convert to a 'debug print'.
+    --print("Our temporary transient marker temp_trans_mark: " .. temp_trans_mark) ------------------------ Convert to a 'debug print'.
 
     local transients = region:transients() -- List of detected transient posisions (in samplepos_t).
 
@@ -132,22 +132,27 @@ MAJOR REQUIREMENTS:
 
         if transient ~= temp_trans_mark then
           table.insert(user_transients, transient)
-          print("User transient marker: " .. transient) ------------------------ Convert to a 'debug print'.
+          --print("User transient marker: " .. transient) ------------------------ Convert to a 'debug print'.
         else
           user_trans_logged = true -- And ignore our temp_trans_mark.
-          print("USER TRANSIENT MARKERS LOG COMPLETE; temp_trans_mark reached.") ------------------------ Convert to a 'debug print'.
+          --print("USER TRANSIENT MARKERS LOG COMPLETE; temp_trans_mark reached.") ------------------------ Convert to a 'debug print'.
         end
 
       else -- All *true* user-created markers logged... hopefully:
 
         table.insert(ardour_transients, transient)
-        print("Ardour-detected transient marker: " .. transient) ------------------------ Convert to a 'debug print'.
+        --print("Ardour-detected transient marker: " .. transient) ------------------------ Convert to a 'debug print'.
 
       end
 
     end
 
     region:remove_transient(temp_trans_mark) -- Now remove our temp one...
+
+    table.sort(user_transients, function(a, b) -- And SORT THEM from ***latest to earliest***, for later convenience in 'SAC' logic!
+      return a > b
+    end)
+
     return user_transients, ardour_transients -- And return the differentiated lists.
 
   end
@@ -160,7 +165,7 @@ MAJOR REQUIREMENTS:
     local beat_div = grid_divisions > 0 and grid_divisions or 1
 
     if grid_divisions == 0 then
-        print("-Unsupported grid type!") ---------------------- debug! -Need at all?
+        --print("-Unsupported grid type!") ---------------------- debug! -Need at all?
         return
     end
 
@@ -229,9 +234,9 @@ MAJOR REQUIREMENTS:
 
           local perf_match, nearest_grid_line_before, nearest_grid_line_after = get_nearest_grid_lines(transient)
 
-          --print("Grid line matches exactly?: " .. tostring(perf_match)) -------------------- debug!
-          --print("Nearest before: " .. nearest_grid_line_before)
-          --print("Nearest after: " .. nearest_grid_line_after)
+          ----print("Grid line matches exactly?: " .. tostring(perf_match)) -------------------- debug!
+          ----print("Nearest before: " .. nearest_grid_line_before)
+          ----print("Nearest after: " .. nearest_grid_line_after)
 
           if perf_match then
 
@@ -317,23 +322,21 @@ MAJOR REQUIREMENTS:
 
     local perf_match, nearest_grid_line_before, nearest_grid_line_after = get_nearest_grid_lines(transient)
 
-    if perf_match then
-      near_perfect_match = true ------------------- Want to update later to something less precise than EXACT.
-    else
+    if not perf_match then -- Do nothing for perfect matches (-will return 0 for discrepancy)...
 
       local before_dist = transient - nearest_grid_line_before
       local after_dist = nearest_grid_line_after - transient
-      local closest_dist = math.min(before_dist, after_dist) -- Take whichever's the lesser amount.
+      local closest_dist = math.min(before_dist, after_dist) -- Take whichever's the lesser amount (-closer to the TM).
 
-      if closest_dist == before_dist then
-        closest_dist = closest_dist * -1 -- Mutate to a *negative* value to imply that the nearest grid line is *ahead* of the transient (e.g. like a lagging snare).
+      if closest_dist == after_dist then
+        closest_dist = closest_dist * -1 -- Mutate to a *negative* value! (-See notes in the get_trans_analysis function.)
       end
 
       discrepancy = closest_dist
 
     end
 
-    return discrepancy, near_perfect_match
+    return discrepancy
 
   end
 
@@ -383,47 +386,46 @@ MAJOR REQUIREMENTS:
       values = { -- Some might need additional spaces, FYI: ------------------
       ["1: Analyze Transients"] = "analyze_trans",
       ["2: Mark Transients"] = "mark_trans", -- Mark, then do manual checking & editing of markers, almost certainly.
-                                                    -- Absolutely remind the user to then *MANUALLY CORRECT/EDIT THEM*!
-      -- ["Option 3: Mark Sync Position(s)"] = "mark_sync", -----------
-      ["3: Align Globally"] = "align_global", -- Couls also:
+                                              -- Absolutely remind the user to then *MANUALLY CORRECT/EDIT THEM*!
+      ["3: Align Globally"] = "align_global", -- Could also:
                                               -- 1: Add SP(s).
-                                              -- 2: Flip TimeDomain to BeatTime.
+                                              -- 2: Flip TimeDomain to BeatTime.(?)
       ["4: Split, Align, & Crossfade"] = "split_align_cross", -- THIS *keeps coming back* as the most 'sane' choice!       
-                                                                     -- Would include:
-                                                                     -- 1-3: Doing the three things in the name (-all related to each-other-), of course, but also...
-                                                                     -- 4: Adding SPs!
-                                                                     -- 5: Flip TimeDomain to BeatTime.
-                                                                     -- 6: Adjusting Transparency & Layering (based on user-input).
+                                                              -- Would include:
+                                                              -- 1-3: Doing the three things in the name (-all related to each-other-), of course, but also...
+                                                              -- 4: Adding SPs!
+                                                              -- 5: Flip TimeDomain to BeatTime.
+                                                              -- 6: Adjusting Transparency & Layering (based on user-input).
       ["5: Adjust Alignment"] = "adj_align", -- Now with NO effect upon crossfades and region trimming???
-                                                      -- Or, could we PRESERVE the absolute sample positions, lengths, etc., of overlaps and crossfades? <- Not a bad idea!
-                                                      -- Thus, could offer:
-                                                      -- 1: Preserve the current lengths and positions of the overlaps & fades.
-                                                      -- 2: Re-calculate and re-adjust the overlaps & fades based on the new alignment setting.
-                                                      -- 3: Only MOVE the regions, don't adjust region ends in any way!
-                                                      -- ...
-                                                      -- Also flip TimeDomain to BeatTime.
-                                                      -- ... When I think about it, alignment is fundamentally a *sync position(s)* operation, no?
-                                                      -- -> Moves them (SPs), then moves the region(s) to align with the tempo map.
+                                              -- Or, could we PRESERVE the absolute sample positions, lengths, etc., of overlaps and crossfades? <- Not a bad idea!
+                                              -- Thus, could offer:
+                                              -- 1: Preserve the current lengths and positions of the overlaps & fades.
+                                              -- 2: Re-calculate and re-adjust the overlaps & fades based on the new alignment setting.
+                                              -- 3: Only MOVE the regions, don't adjust region ends in any way!
+                                              -- ...
+                                              -- Also flip TimeDomain to BeatTime.(?)
+                                              -- ... When I think about it, alignment is fundamentally a *sync position(s)* operation, no?
+                                              -- -> Moves them (SPs), then moves the region(s) to align with the tempo map.
       ["6: Manage Sync Positions"] = "man_sync_pos", -- Could include:
-                                                            -- 1: Reset Sync Positions to nearest grid lines. (-Won't re-align regions!) -Good to invoke after manual nudging/placement of regions.
-                                                                  --> Also flips all TimeDomain to BeatTime?
-                                                            -- 2: Add missing ones. -I suppose in situations where they were accidentally removed, or fell out of the visible range of a region, etc..
-                                                                  --> Also flips all TimeDomain to BeatTime?
-                                                            -- 3: Remove all Sync Positions. (-Good if you want to just ditch them at a certain point; still, warn the user!) -Just SPs? -Doesn't alter TimeDomain? Hmm...
-                                                            -- 4: Flip all TimeDomains to BeatTime.
-                                                            -- 5: Flip all TimeDomains to AudioTime.
-                                                            -- -> Note to the user: To reposition Sync Positions relative to Transient Markers,
-                                                            -- please use "Option 5: Adjust Alignment" from the main window.
+                                                      -- 1: Reset Sync Positions to nearest grid lines. (-Won't re-align regions!) -Good to invoke after manual nudging/placement of regions.
+                                                            --> Also flips all TimeDomain to BeatTime?
+                                                      -- 2: Add missing ones. -I suppose in situations where they were accidentally removed, or fell out of the visible range of a region, etc..
+                                                            --> Also flips all TimeDomain to BeatTime?
+                                                      -- 3: Remove all Sync Positions. (-Good if you want to just ditch them at a certain point; still, warn the user!) -Just SPs? -Doesn't alter TimeDomain? Hmm...
+                                                      -- 4: Flip all TimeDomains to BeatTime.
+                                                      -- 5: Flip all TimeDomains to AudioTime.
+                                                      -- -> Note to the user: To reposition Sync Positions relative to Transient Markers,
+                                                      -- please use "Option 5: Adjust Alignment" from the main window.(?)
       ["7: Manage Transient Markers"] = "man_trans", -- Could include:
-                                                               -- 1: Move all transient markers. (-Might be nice to reposition them all slightly, if desired.)
-                                                               -- 2: Clear all transient markers, and warn the user about lost data, etc.!
-                                                               -- 3: Share transient markers across selected regions. (-BTW: Prob. best to NOT do a similar thing for SPs. -TMs can be alone, but SPs shouldn't!(?))
-                                                               -- 4: ? -Anything else?
+                                                      -- 1: Move all transient markers. (-Might be nice to reposition them all slightly, if desired.)
+                                                      -- 2: Clear all transient markers, and warn the user about lost data, etc.!
+                                                      -- 3: Share transient markers across selected regions. (-BTW: Prob. best to NOT do a similar thing for SPs. -TMs can be alone, but SPs shouldn't!(?))
+                                                      -- 4: ? -Anything else?
       ["8: Manage Overlaps & Crossfades"] = "man_overlap_cross", -- This would *'amend'/alter* existing overlaps in terms of lengths, shapes, and positions relative to SPs and/or TMs.
-      
-      --["Option 8: Manage Transparency & Layering"] = "man_layer", -- Should be able to quickly undo layering changes one chose beforehand without affecting anything else! ...
-                                                                  -- But... -should include adjustment of fading, too? -Seems like I would need to lump all of them together? ...
-                                                                  -- Yeah, they should absolutely be lumped together, as layering & transparency are 100% related to overlaps & crossfades in this context.
+                                                                  -- Could include:
+                                                                  -- 1: Change fade shape(s).
+                                                                  -- 2: Change overlap/crossfade length(s).
+                                                                  -- 3: Change transparency & layering. (-Which might get rid of certain fade-outs depending on the ultimate choice.)
       ["9: Erase local ID Cache"] = "erase_cache",
       ["View Descriptions & Additional Info"] = "info"
       }
@@ -526,10 +528,10 @@ MAJOR REQUIREMENTS:
     local worst_trans_ahead_ms = (worst_trans_ahead / sample_rate) * 1000
     local worst_trans_lag_ms = (worst_trans_lag / sample_rate) * 1000
 
-    print("global_misalignment: " .. average_discrepancy) --------------------- debug!
-    print("average_discrepancy_round: " .. average_discrepancy_round) ---------------------
-    print("worst_trans_ahead: " .. worst_trans_ahead) ---------------------
-    print("worst_trans_lag: " .. worst_trans_lag) ---------------------
+    --print("global_misalignment: " .. average_discrepancy) --------------------- debug!
+    --print("average_discrepancy_round: " .. average_discrepancy_round) ---------------------
+    --print("worst_trans_ahead: " .. worst_trans_ahead) ---------------------
+    --print("worst_trans_lag: " .. worst_trans_lag) ---------------------
 
     local lock_text = ""
 
@@ -657,7 +659,7 @@ MAJOR REQUIREMENTS:
 
     end
 
-    print("Final ms for ignore_thresh_ms: " .. ignore_thresh_ms)
+    --print("Final ms for ignore_thresh_ms: " .. ignore_thresh_ms)
 
     local trans_mark_added_counter = 0 -- For keeping track of added markers.
     local trans_mark_not_added_counter = 0 -- For keeping track of non-added markers (due to 'positional conflict').
@@ -696,7 +698,7 @@ MAJOR REQUIREMENTS:
                     safe = true
                   else
                     safe = false
-                    --print("Safe = false 1") ------------------------ Convert to a 'debug print'.
+                    ----print("Safe = false 1") ------------------------ Convert to a 'debug print'.
                     break -- Breaks out of the loop once a 'too-close' existing marker has been spotted.
                   end
 
@@ -706,7 +708,7 @@ MAJOR REQUIREMENTS:
                     safe = true
                   else
                     safe = false
-                    --print("Safe = false 2") ------------------------ Convert to a 'debug print'.
+                    ----print("Safe = false 2") ------------------------ Convert to a 'debug print'.
                     break -- Breaks out of the loop once a 'too-close' existing marker has been spotted.
                   end
 
@@ -714,13 +716,13 @@ MAJOR REQUIREMENTS:
 
               else
                 safe =false
-                --print("Safe = false 3") ------------------------ Convert to a 'debug print'.
+                ----print("Safe = false 3") ------------------------ Convert to a 'debug print'.
                 break -- Breaks out of the loop if SOMEHOW they're exactly equal (-very unlikely, but possible o___o).
               end
               
             end
 
-            print("FINAL SAFE IS?: " .. tostring(safe))
+            --print("FINAL SAFE IS?: " .. tostring(safe))
 
             if safe then -- The detected transient location is not 'too' close to warrant ignoring it, thus...
 
@@ -953,7 +955,7 @@ MAJOR REQUIREMENTS:
 
         if new_position_confirm ~= new_region_position then -- Check if repositioning of this region was successful...
           failed_region = true
-          print("REGION REPOSITIONING FAILED!") --------------------- debug!
+          --print("REGION REPOSITIONING FAILED!") --------------------- debug!
         end
 
       end
@@ -1064,7 +1066,7 @@ MAJOR REQUIREMENTS:
 
       else -- Repositioning failed; -SUPER unlikely...
 
-        print("-Something went wrong! -Repositioning failed!") ------------- debug!
+        --print("-Something went wrong! -Repositioning failed!") ------------- debug!
 
       end
 
@@ -1173,37 +1175,6 @@ MAJOR REQUIREMENTS:
         end
       end
 
-      -- Get specifically the worst_trans_lag amount from our get_trans_analysis function. We'll use this in the
-      -- popup soon to increase protect_before_ms IF it exceeds the default settings for crossfade_samp + protect_before_samp:
-      local total_regions,
-            total_trans,
-            total_trans_ahead,
-            total_trans_lag,
-            average_discrepancy,
-            average_trans_ahead,
-            average_trans_lag,
-            worst_trans_ahead,
-            worst_trans_lag,
-            perf_matches,
-            near_perf_matches =
-              get_trans_analysis(sel.regions:regionlist()) -- Give it the *current selection*, which is fine in this case.
-
-      -- I just realized that NONE of this (below) matters, because this is the MINIMUM and *this script* will add more time if needed!
-      -- I.e., this script will make certain protect_before_samp_round amounts LONGER *if required* to keep a SP visible(!):
-      --[[
-      -- Establish static, minimum lengths for the 'protected' space before a TM:
-      --local protect_before_min_samp = 0 -- Set these *minimums* to default at 0, and only mutate later if 'necessary'...
-      local protect_before_min_ms = 0
-      -- Now, ensure that an added SP will have space to exist on the region!  If the worst-case-lagging-TM-region would be too short 
-      -- (again, based on the deafults for crossfade_samp + protect_before_samp), then we MUST INSIST it be shorter!
-      -- But wait... Do this universally? -Or make it so only when necessary? Hmm.....
-      -- worst_trans_lag SHOULD be *positive* here:
-      if worst_trans_lag + 100 >= (crossfade_samp + protect_before_samp_round) then -- Subtracted (an arbitrary) 100 samples to avoid scenarios where the added SP would be 'right at the start' of a region.
-        protect_before_samp_round = worst_trans_lag - crossfade_samp + 100 -- Add another, arbitary 100 samples for this same reason^.(?) (-Won't be consistent for different SRs, but w/e.) ------------------
-        protect_before_min_ms = (protect_before_samp_round / sample_rate) * 1000 -- Convert BACK to (the NEW) protect_before_ms for the popup...
-      end
-      ]]
-
       local split_align_cross_dialog = LuaDialog.Dialog(
         "Split, Align, & Crossfade",
         {
@@ -1267,6 +1238,149 @@ MAJOR REQUIREMENTS:
 
     end
 
+    -- GENERAL LOGIC FLOW:
+    -- 1: Split once before each transient by protect_before_samp_round + crossfade_samp_round. (-Will adjust more if the SP won't be placeable.)
+    -- 2: 
+
+
+    ---------- FUNCTIONS: -Move to the top, maybe? -----------------------------
+    local function get_region_ids(playlist)
+
+      local region_ids = {}
+
+      for region in playlist:region_list():iter() do
+          local id = region:to_stateful():id():to_s()
+          region_ids[id] = true
+      end
+
+      return region_ids
+    end
+
+    local function get_new_regions(playlist, previous_ids)
+
+      local new_regions = {}
+
+      for region in playlist:region_list():iter() do
+        local id = region:to_stateful():id():to_s()
+  
+        if not previous_ids[id] then
+          new_regions[#new_regions + 1] = region
+        end
+      end
+
+      return new_regions
+    end
+
+    ------------------------------------------------------
+
+    -- According to a quick test, using a region ID to identify a region will ONLY be valid BEFORE splitting it up.
+    -- In other words, as soon as a region is split, BOTH new regions get completely new IDs, so...
+    -- Going to first establish an initial_selection table to ditch relying on the current selection entirely:
+    local initial_selection = {}
+
+    -- Will includes the full, original selection, whether or not some don't have any TMs, etc.:
+    for region in sel.regions:regionlist():iter() do
+
+        local region_position = region:position():samples()
+        local region_id = region:to_stateful():id():to_s()
+
+        initial_selection[#initial_selection + 1] = {
+            id = region_id,
+            region = region,
+            position = region_position
+        }
+
+    end
+
+    -- Now sort initial_selection from earliest to latest regions (for 'visual convenience' only(?), really):
+    table.sort(initial_selection, function(a, b)
+        return a.position < b.position
+    end)
+
+    -- Take basically a 'before snapshot' of initial regions upon the current playlist: ------------ But this is a PROBLEM if I'm eventually going to accept regions across multiple tracks/playlists!
+    local playlist = initial_selection[1].region:playlist() -- For now, we just need one region from this playlist (-all should be on the same playlist!).
+    local initial_region_ids = get_region_ids(playlist)
+
+    -- Begin processing the *initial, un-split* regions... ----------------------------------------------------------------------
+    for _, entry in ipairs(initial_selection) do
+
+      local region = entry.region -- Establish the "region" portion from the table/array for this entry.
+
+      if region:has_transients() then -- Skip all regions with no TMs whatsoever...
+
+        local continue_splitting = true -- Will flip to false when the last TM for a region has been reached.
+        local region_to_split = region -- Establish the current region we're splitting, which will mutate after a split...
+
+        while continue_splitting do
+
+          -- (Re-)Assess user_transients for each region_to_split:
+          local user_transients, ardour_transients = differentiate_transients(region_to_split)
+
+          if #user_transients > 1 then -- Avoid split logic entirely if the region only has one transient!
+
+            -- Use the FIRST entry, -what should be the *LATEST* TM (due to sorting in differentiate_transients)...
+            -- Each transient in user_transients is just (-should be-) an absolute sample position:
+            local split_position = user_transients[1] - protect_before_samp_round - crossfade_samp_round
+
+            local playlist = region_to_split:playlist() -- Re-establish the current playlist.
+
+            local initial_region_ids = get_region_ids(playlist) -- Take a 'before snapshot' of initial regions via their ids.
+            playlist:split_region(region_to_split, Temporal.timepos_t(split_position)) -- SPLIT THE REGION!
+            local new_regions = get_new_regions(playlist, initial_region_ids) -- Get newly-created regions/ids.
+
+            continue_splitting = false -- Temporarily flip to false; will flip back to true if there's still more to split...
+
+            for _, new_region in ipairs(new_regions) do
+
+              local user_transients, ardour_transients = differentiate_transients(new_region)
+
+              if #user_transients > 1 then -- 2 or more! -Needs to be split! (-Only should be *one* of these in new_regions.)
+                region_to_split = new_region -- CRUCIAL: mutate region_to_split to the newest one that needs splitting.
+                continue_splitting = true
+                break -- Breaks out of the new_regions loop; no need to continue looking.
+              end
+              
+            end
+
+          else
+            continue_splitting = false -- Again, avoid split logic entirely if the region only has one transient!
+          end
+
+        end
+
+      end -- Skip regions with no TMs...
+
+    end
+
+    local split_regions = get_new_regions(playlist, initial_region_ids)
+
+    --for _, region in ipairs(split_regions) do ---------------------------------- debug!
+      --local region_id = region:to_stateful():id():to_s()
+      --print("region ID for split region: " .. region_id)
+    --end
+    
+    for _, split_region in ipairs(split_regions) do
+
+      local split_region_pos = split_region:position():samples()
+
+      local user_transients, ardour_transients = differentiate_transients(split_region)      
+      local transient = user_transients[1] -- Should only be x1 TM at this point; again, represented just in absolute samples.
+
+      -- Get us the discrepency/distance (in samples) to the nearest marker; before or after is irrelevant right now:
+      local trans_discrepancy = get_single_trans_analysis(transient) -- Returns "discrepancy", which can be negative or positive.
+
+      local potential_sync_pos = transient - trans_discrepancy
+
+      if potential_sync_pos - 100 < split_region_pos then -- Minus an extra 100 samples to keep any created SP well away from the starting edge.
+        -- Need to now increase the starting edge of the region until the SP will be visible by 100 samples!
+      else
+        -- Apply the SP immediately! -Should be safe! -Double-checked in my head and the above logic should work...
+      end
+  
+
+
+
+    end
 
 
 
