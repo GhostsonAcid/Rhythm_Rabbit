@@ -1242,8 +1242,11 @@ MAJOR REQUIREMENTS:
     -- 1: Split once before each transient by protect_before_samp_round + crossfade_samp_round. (-Will adjust more if the SP won't be placeable.)
     -- 2: 
 
+    ---------------------------------------------------------------------------------------------------------------------
+    -------------------------------------------------- SPLIT REGION(S) --------------------------------------------------
+    ---------------------------------------------------------------------------------------------------------------------
 
-    ---------- FUNCTIONS: -Move to the top, maybe? -----------------------------
+    -- FUNCTIONS: -Move to the top, maybe? -----------------------------
     local function get_region_ids(playlist)
 
       local region_ids = {}
@@ -1354,6 +1357,10 @@ MAJOR REQUIREMENTS:
 
     local split_regions = get_new_regions(playlist, initial_region_ids)
 
+    --------------------------------------------------------------------------------------------------------------------------
+    -------------------------------------------------- APPLY SYNC POSITIONS --------------------------------------------------
+    --------------------------------------------------------------------------------------------------------------------------
+
     --for _, region in ipairs(split_regions) do ---------------------------------- debug!
       --local region_id = region:to_stateful():id():to_s()
       --print("region ID for split region: " .. region_id)
@@ -1364,15 +1371,16 @@ MAJOR REQUIREMENTS:
       local split_region_pos = split_region:position():samples()
 
       local user_transients, ardour_transients = differentiate_transients(split_region)      
-      local transient = user_transients[1] -- Should only be x1 TM at this point; again, represented just in absolute samples.
+      local transient = user_transients[1] -- Should only be x1 TM at this point; again, represented in absolute samples.
 
       -- Get us the discrepency/distance (in samples) to the nearest marker; before or after is irrelevant right now:
       local trans_discrepancy = get_single_trans_analysis(transient) -- Returns "discrepancy", which can be negative or positive.
-
-      local potential_sync_pos = transient - trans_discrepancy
+                                                                     -- Negative means the TM is early; Positive means it's late.
+      local potential_sync_pos = transient - trans_discrepancy ---------- Wait, this depends on misalign_percentage, no?
 
       if potential_sync_pos - 100 < split_region_pos then -- Minus an extra 100 samples to keep any created SP well away from the starting edge.
         -- Need to now increase the starting edge of the region until the SP will be visible by 100 samples!
+        -- Then apply the SP!
       else
         -- Apply the SP immediately! -Should be safe! -Double-checked in my head and the above logic should work...
       end
@@ -1382,6 +1390,27 @@ MAJOR REQUIREMENTS:
 
     end
 
+    ------------------------------------------------------------------------------------------------------------------------
+    -------------------------------------------------- REPOSITION REGIONS --------------------------------------------------
+    ------------------------------------------------------------------------------------------------------------------------
+
+    -- Literally just move each region until the SP = the nearest grid line.
+    -- Not snapping here, but manually positioning. (-Is a snapping binding even available? -Doesn't really matter to me.)
+    
+
+    ---------------------------------------------------------------------------------------------------------------------
+    -------------------------------------------------- ADJUST OVERLAPS --------------------------------------------------
+    ---------------------------------------------------------------------------------------------------------------------
+
+    -- Extend/shrink starts (and ends???) to match crossfade_ms.(?)
+
+    ---------------------------------------------------------------------------------------------------------------------------------------------------
+    -------------------------------------------------- ADJUST CROSSFADES, LAYERING, & TRANSPARENCIES --------------------------------------------------
+    ---------------------------------------------------------------------------------------------------------------------------------------------------
+
+    -- How to determine which should be FadeLinear, and which FadeConstant (or user-defined one)? Hmm...
+    -- I.E., how to easily tell if certain side-by-side regions were not moved *relative* to eachother?
+    -- ... Or, disregard this and just use FadeConstant (etc.) or FadeLinear for ALL fades? Hmm.....
 
 
 
