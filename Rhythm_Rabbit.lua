@@ -1387,14 +1387,32 @@ MAJOR REQUIREMENTS:
       local user_transients, ardour_transients = differentiate_transients(split_region)      
       local transient = user_transients[1] -- Should only be x1 TM at this point; again, represented as an absolute sample position.
 
-      -- Get us the discrepency/distance (in samples) to the nearest marker; before or after is irrelevant right now:
-      local tm_to_sp_samp = get_single_trans_analysis(transient) * misalign_frac -- Returns "discrepancy", which can be - or +: Negative means the TM is early; Positive means it's late.
-                                                                                   -- Multiply by misalign_frac to give us the appropriate sample-distance the SP needs to be from TM.
+      -- Get us the discrepency/distance (in samples) to the nearest marker (-before or after is irrelevant right now).
+      -- get_single_trans_analysis returns "discrepancy", which can be - or +: negative means the TM is early; positive means it's late.
+      -- Multiply by misalign_frac to give us the appropriate, user-defined sample-distance the SP needs to be from the TM:
+      local tm_to_sp_samp = get_single_trans_analysis(transient) * misalign_frac
       local tm_to_sp_samp_round = tm_to_sp_samp >= 0 and math.floor(tm_to_sp_samp + 0.5) or math.ceil(tm_to_sp_samp - 0.5) -- Need to round this to the nearest sample before feeding into set_sync_position(). 
 
-      local potential_sync_pos = transient - tm_to_sp_samp_round -- Subtract here, pretty sure.
+      local potential_sync_pos = transient - tm_to_sp_samp_round -- Subtract here, confirmed.
 
       if potential_sync_pos - min_before_sp_samp_round < split_region_pos then -- Minus min_before_sp_samp_round to keep any created SP 'well away' from a starting edge...
+
+
+
+        local full_len = src:length():samples()
+        clone:set_start(Temporal.timepos_t(0))
+        clone:set_length(Temporal.timecnt_t(full_len))
+        clone:set_position(Temporal.timepos_t(0))
+
+
+        -- Set the start inside the source ("file start" -> trim):
+        clone:trim_to(Temporal.timepos_t(entry.start_spl), Temporal.timecnt_t(entry.length_spl))
+
+        -- Set where the region appears on the timeline:
+        clone:set_position(Temporal.timepos_t(entry.position_spl))
+
+
+        
         -- Need to now increase the starting edge of the region until the SP will be visible by min_before_sp_samp_round!
         -- Then apply the SP!
         print("HERE!")
