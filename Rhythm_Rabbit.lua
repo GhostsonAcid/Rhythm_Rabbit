@@ -43,11 +43,16 @@ MAJOR REQUIREMENTS:
   local ignore_thresh_samp -- Same value but in samples; will be mutated and used later.
 
   -- Split into Regions related:
-  -- The default amount of time to preserve *before* each TM *OR* Sync Position, -whichever is earliest-,
-  -- during spliting and 'crossfade' operations.(?) -We'll convert this to samples later as well:
-  local protect_before_ms = 3 -- Value in ms.
-  local protect_before_samp = (protect_before_ms / 1000) * sample_rate -- Establishing now to check against worst_trans_lag during Split, Align, & Cross...
-  local protect_before_samp_round = protect_before_samp >= 0 and math.floor(protect_before_samp + 0.5) or math.ceil(protect_before_samp - 0.5)
+  -- The default amount of time to preserve *before* each TM during spliting and 'crossfade' operations:
+  local protect_before_tm_ms = 3 -- Value in ms.
+  local protect_before_tm_samp = (protect_before_tm_ms / 1000) * sample_rate -- Establishing now to check against worst_trans_lag during Split, Align, & Cross...
+  local protect_before_tm_samp_round = protect_before_tm_samp >= 0 and math.floor(protect_before_tm_samp + 0.5) or math.ceil(protect_before_tm_samp - 0.5)
+
+  -- *Similar* to protect_before_tm_ms, this will ensure a certain amount of time from the *start* of a region to the onset of a SP.
+  -- This effectively replaces an arbitrary 100 samples I was using initially:
+  local min_before_sp_ms = 5 -- Setting at 1/2 the current crossfade default; feel free to change.
+  local min_before_sp_samp = (min_before_sp_ms / 1000) * sample_rate
+  local min_before_sp_samp_round = min_before_sp_samp >= 0 and math.floor(min_before_sp_samp + 0.5) or math.ceil(min_before_sp_samp - 0.5)
 
   -- 'Granular Alignment'-related:
   -- The default percentage used for the "off-ness" value.
@@ -1181,7 +1186,7 @@ MAJOR REQUIREMENTS:
         { type = "heading", title = "Split Setting:"},
         { type = "label", title = "How much guaranteed, minimum time (in ms) should there be between"},
         { type = "label", title = "the end of an overlap/crossfade and the onset of a transient marker?"},
-        { type = "number", key = "protect_before_ms", title = "Protected ms Before",  min = 0, max = 1000, step = 1, digits = 1, default = protect_before_ms }, ----- What does "step" do exactly? Hmm...
+        { type = "number", key = "protect_before_tm_ms", title = "Protected ms Before",  min = 0, max = 1000, step = 1, digits = 1, default = protect_before_tm_ms }, ----- What does "step" do exactly? Hmm...
         { type = "label", title = ""}, -- Spacer.
         { type = "heading", title = "Alignment Setting:"},
         { type = "label", title = "What \"Misalignment Percentage\" would you like to use?" },
@@ -1217,10 +1222,10 @@ MAJOR REQUIREMENTS:
       if not split_align_cross_result then goto show_main_dialog end -- Go back to main dialog.
 
       -- Establish (and convert) user choices:
-      protect_before_ms_choice = split_align_cross_result["protect_before_ms"]
-      if protect_before_ms_choice ~= protect_before_ms then -- Mutate all accordingly...
-        protect_before_samp = (protect_before_ms_choice / 1000) * sample_rate
-        protect_before_samp_round = protect_before_samp >= 0 and math.floor(protect_before_samp + 0.5) or math.ceil(protect_before_samp - 0.5)
+      protect_before_tm_ms_choice = split_align_cross_result["protect_before_tm_ms"]
+      if protect_before_tm_ms_choice ~= protect_before_tm_ms then -- Mutate all accordingly...
+        protect_before_tm_samp = (protect_before_tm_ms_choice / 1000) * sample_rate
+        protect_before_tm_samp_round = protect_before_tm_samp >= 0 and math.floor(protect_before_tm_samp + 0.5) or math.ceil(protect_before_tm_samp - 0.5)
       end
 
       misalign_percent_choice = split_align_cross_result["misalign_percent"] -- Mutates misalign_percent accordingly.
@@ -1239,14 +1244,14 @@ MAJOR REQUIREMENTS:
     end
 
     -- GENERAL LOGIC FLOW:
-    -- 1: Split once before each transient by protect_before_samp_round + crossfade_samp_round. (-Will adjust more if the SP won't be placeable.)
+    -- 1: Split once before each transient by protect_before_tm_samp_round + crossfade_samp_round. (-Will adjust more if the SP won't be placeable.)
     -- 2: 
 
     ---------------------------------------------------------------------------------------------------------------------
     -------------------------------------------------- SPLIT REGION(S) --------------------------------------------------
     ---------------------------------------------------------------------------------------------------------------------
 
-    -- FUNCTIONS: -Move to the top, maybe? -----------------------------
+    -- FUNCTIONS: -Move to the top, maybe? ----------------------------- Or only used here?
     local function get_region_ids(playlist)
 
       local region_ids = {}
@@ -1321,9 +1326,15 @@ MAJOR REQUIREMENTS:
 
           if #user_transients > 1 then -- Avoid split logic entirely if the region only has one transient!
 
+            -- Note here that we are NOT concerning ourselves with where *sync positions* will ultimately be.
+            -- We will simply split before a transient by the same exact amount each time, and it should
+            -- work in *all* cases, because once we get to the last transient, this should be the *earliest*
+            -- TM we encountered, and therefore that region won't need any splitting before it. (If we did NOT
+            -- stop there, then yes, we could risk trying to split a region *before* it begins, if the TM
+            -- was very early on the region.  But again, we avoid those scenarios completely.)
             -- Use the FIRST entry, -what should be the *LATEST* TM (due to sorting in differentiate_transients)...
-            -- Each transient in user_transients is just (-should be-) an absolute sample position:
-            local split_position = user_transients[1] - protect_before_samp_round - crossfade_samp_round
+            -- Each transient in user_transients here is just (-should be-) an absolute sample position:
+            local split_position = user_transients[1] - protect_before_tm_samp_round - crossfade_samp_round
 
             local playlist = region_to_split:playlist() -- Re-establish the current playlist.
 
@@ -1366,23 +1377,31 @@ MAJOR REQUIREMENTS:
       --print("region ID for split region: " .. region_id)
     --end
     
+    -- Here we need to ensure that each SP is actually place-able on a *visible* portion of each region.
+    -- For this, we may have to extend the region forward by a certain amount, depending on the SP, etc..
+    -- The 'tighter' the performance, the closer TMs and SPs will be, and the less likely we'll have to lengthen region starts:
     for _, split_region in ipairs(split_regions) do
 
       local split_region_pos = split_region:position():samples()
 
       local user_transients, ardour_transients = differentiate_transients(split_region)      
-      local transient = user_transients[1] -- Should only be x1 TM at this point; again, represented in absolute samples.
+      local transient = user_transients[1] -- Should only be x1 TM at this point; again, represented as an absolute sample position.
 
       -- Get us the discrepency/distance (in samples) to the nearest marker; before or after is irrelevant right now:
-      local trans_discrepancy = get_single_trans_analysis(transient) -- Returns "discrepancy", which can be negative or positive.
-                                                                     -- Negative means the TM is early; Positive means it's late.
-      local potential_sync_pos = transient - trans_discrepancy ---------- Wait, this depends on misalign_percentage, no?
+      local tm_to_sp_samp = get_single_trans_analysis(transient) * misalign_frac -- Returns "discrepancy", which can be - or +: Negative means the TM is early; Positive means it's late.
+                                                                                   -- Multiply by misalign_frac to give us the appropriate sample-distance the SP needs to be from TM.
+      local tm_to_sp_samp_round = tm_to_sp_samp >= 0 and math.floor(tm_to_sp_samp + 0.5) or math.ceil(tm_to_sp_samp - 0.5) -- Need to round this to the nearest sample before feeding into set_sync_position(). 
 
-      if potential_sync_pos - 100 < split_region_pos then -- Minus an extra 100 samples to keep any created SP well away from the starting edge.
-        -- Need to now increase the starting edge of the region until the SP will be visible by 100 samples!
+      local potential_sync_pos = transient - tm_to_sp_samp_round -- Subtract here, pretty sure.
+
+      if potential_sync_pos - min_before_sp_samp_round < split_region_pos then -- Minus min_before_sp_samp_round to keep any created SP 'well away' from a starting edge...
+        -- Need to now increase the starting edge of the region until the SP will be visible by min_before_sp_samp_round!
         -- Then apply the SP!
+        print("HERE!")
       else
-        -- Apply the SP immediately! -Should be safe! -Double-checked in my head and the above logic should work...
+        -- Set the sync position immediately, as it's guaranteed to be in a visible place, and one that respects min_before_sp_samp_round:
+        split_region:set_sync_position(Temporal.timepos_t(potential_sync_pos))
+
       end
   
 
@@ -1912,12 +1931,12 @@ end end
   1. Ensure that the regions have been globally aligned (whether by this script, manually by the user, or simply because it was recorded
       with proper latency compensation, etc.).
     -If analysis shows this to likely have been skipped, just warn the user.
-  2. Know what protect_before_ms is.
+  2. Know what protect_before_tm_ms is.
   3. Know what the alignment_strength is??? Hmm...
   .....
     -Yes, I think we should prioritize *shrinking the time* (# of samples) from the beginning or end of a crossfade to the TM.
-    -So if align_strength is 100(%), for example, then the SP and TM should overlap/correspond perfectly, and all you have is crossfade_ms + protect_before_ms.
-    -And all of that can (and should?) automatically be adjusted as you tweak the alignment_strength (as well as crossfade_ms & protect_before_ms),
+    -So if align_strength is 100(%), for example, then the SP and TM should overlap/correspond perfectly, and all you have is crossfade_ms + protect_before_tm_ms.
+    -And all of that can (and should?) automatically be adjusted as you tweak the alignment_strength (as well as crossfade_ms & protect_before_tm_ms),
       and re-run granular alignment. ....(Thinking about this definitely changes my assesment of how to order (and combine) editing steps/options.)
 
 
@@ -1932,8 +1951,8 @@ end end
   Going backwards, and for a transient that was *lagging*, we have:
   1. The actual transient audio (and TM).
   2. A: The portion of the waveform between the TM and SP, if any, or...
-     B: The portion of the waveform before the TM that's explicitly "protected" by protect_before_ms,
-        which would *include* the location of the SP if the distance between TM and SP < protect_before_ms.
+     B: The portion of the waveform before the TM that's explicitly "protected" by protect_before_tm_ms,
+        which would *include* the location of the SP if the distance between TM and SP < protect_before_tm_ms.
   3. Any additional portion of audio needed (if any; of the latter region) to reach the end of the previous region.
   4. Crossfade/overlap portion... --> Only HERE/now do we know where to split!
 
@@ -1949,7 +1968,7 @@ end end
   1. The SP.
   2. The portion of the waveform between the SP and TM, if any.
   3. The actual transient audio (and TM). (-Again, this and the above might all occupy a single sample if align_strength = 100%.)
-  4. The portion of the waveform before the TM that's explicitly "protected" by protect_before_ms.
+  4. The portion of the waveform before the TM that's explicitly "protected" by protect_before_tm_ms.
   5. Any additional portion of audio needed (if any; of the latter region) to reach the end of the previous region.
   6. Crossfade/overlap portion... --> Only HERE/now do we know where to split!
 
