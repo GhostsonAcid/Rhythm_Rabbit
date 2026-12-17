@@ -320,17 +320,15 @@ MAJOR REQUIREMENTS:
 
   -- This is used during the 'Granular Alignment' option...
   -- It's a lot lighter than trying to use get_trans_analysis for *individual* transients(/regions):
-  local function get_single_trans_analysis(transient)
+  local function get_discrepancy(marker)
 
     local discrepancy = 0 -- Will mutate soon to the sample-distance from the input transient (marker) to the nearest grid-line/point.
-    local near_perfect_match = false
-
-    local perf_match, nearest_grid_line_before, nearest_grid_line_after = get_nearest_grid_lines(transient)
+    local perf_match, nearest_grid_line_before, nearest_grid_line_after = get_nearest_grid_lines(marker)
 
     if not perf_match then -- Do nothing for perfect matches (-will return 0 for discrepancy)...
 
-      local before_dist = transient - nearest_grid_line_before
-      local after_dist = nearest_grid_line_after - transient
+      local before_dist = marker - nearest_grid_line_before
+      local after_dist = nearest_grid_line_after - marker
       local closest_dist = math.min(before_dist, after_dist) -- Take whichever's the lesser amount (-closer to the TM).
 
       if closest_dist == after_dist then
@@ -1372,11 +1370,6 @@ MAJOR REQUIREMENTS:
     -------------------------------------------------- APPLY SYNC POSITIONS --------------------------------------------------
     --------------------------------------------------------------------------------------------------------------------------
 
-    --for _, region in ipairs(split_regions) do ---------------------------------- debug!
-      --local region_id = region:to_stateful():id():to_s()
-      --print("region ID for split region: " .. region_id)
-    --end
-    
     -- Here we need to ensure that each SP is actually place-able on a *visible* portion of each region.
     -- For this, we may have to extend the region forward by a certain amount, depending on the SP, etc..
     -- The 'tighter' the performance, the closer TMs and SPs will be, and the less likely we'll have to lengthen region starts:
@@ -1388,42 +1381,42 @@ MAJOR REQUIREMENTS:
       local transient = user_transients[1] -- Should only be x1 TM at this point; again, represented as an absolute sample position.
 
       -- Get us the discrepency/distance (in samples) to the nearest marker (-before or after is irrelevant right now).
-      -- get_single_trans_analysis returns "discrepancy", which can be - or +: negative means the TM is early; positive means it's late.
+      -- get_discrepancy returns "discrepancy", which can be - or +: negative means the TM is early; positive means it's late.
       -- Multiply by misalign_frac to give us the appropriate, user-defined sample-distance the SP needs to be from the TM:
-      local tm_to_sp_samp = get_single_trans_analysis(transient) * misalign_frac
+      local tm_to_sp_samp = get_discrepancy(transient) * misalign_frac
       local tm_to_sp_samp_round = tm_to_sp_samp >= 0 and math.floor(tm_to_sp_samp + 0.5) or math.ceil(tm_to_sp_samp - 0.5) -- Need to round this to the nearest sample before feeding into set_sync_position(). 
 
       local potential_sync_pos = transient - tm_to_sp_samp_round -- Subtract here, confirmed.
 
-      if potential_sync_pos - min_before_sp_samp_round < split_region_pos then -- Minus min_before_sp_samp_round to keep any created SP 'well away' from a starting edge...
+       -- Now check the potential_sync_pos against min_before_sp_samp_round to keep any created SP 'well away' from a starting/left-side edge:
+      if potential_sync_pos - min_before_sp_samp_round < split_region_pos then
 
+        -- Calculate how much extra length (in samples) we need to extend the start/left-side of the region by:
+        local start_extension_needed = split_region_pos - potential_sync_pos + min_before_sp_samp_round
 
+        local split_region_start = split_region:start():samples()
+        local split_region_length = split_region:length():samples()
+    
+        -- Make sure there is enough waveform to extend backwards/left: ---------------------- If not, then what? -Keep track of this?
+        if split_region_pos >= start_extension_needed and split_region_start >= start_extension_needed then
+    
+          split_region:trim_to (
+            Temporal.timepos_t(split_region_pos - start_extension_needed), ----------------------------------
+            Temporal.timecnt_t(split_region_length + start_extension_needed)
+          )
+    
+          print("Region start altered!") ------------------------------ debug!
 
-        local full_len = src:length():samples()
-        clone:set_start(Temporal.timepos_t(0))
-        clone:set_length(Temporal.timecnt_t(full_len))
-        clone:set_position(Temporal.timepos_t(0))
+          -- NOW add the SP:
+          split_region:set_sync_position(Temporal.timepos_t(potential_sync_pos))
 
+        end
 
-        -- Set the start inside the source ("file start" -> trim):
-        clone:trim_to(Temporal.timepos_t(entry.start_spl), Temporal.timecnt_t(entry.length_spl))
-
-        -- Set where the region appears on the timeline:
-        clone:set_position(Temporal.timepos_t(entry.position_spl))
-
-
-        
-        -- Need to now increase the starting edge of the region until the SP will be visible by min_before_sp_samp_round!
-        -- Then apply the SP!
-        print("HERE!")
       else
         -- Set the sync position immediately, as it's guaranteed to be in a visible place, and one that respects min_before_sp_samp_round:
         split_region:set_sync_position(Temporal.timepos_t(potential_sync_pos))
 
       end
-  
-
-
 
     end
 
@@ -1432,8 +1425,24 @@ MAJOR REQUIREMENTS:
     ------------------------------------------------------------------------------------------------------------------------
 
     -- Literally just move each region until the SP = the nearest grid line.
-    -- Not snapping here, but manually positioning. (-Is a snapping binding even available? -Doesn't really matter to me.)
+    -- Not snapping here, but manually positioning. (-Is a snapping binding even available? -Doesn't really matter to me, honestly.)
+
+    for _, split_region in ipairs(split_regions) do
+
+      if split_region:sync_marked() then -- Will skip any missing ones for now. (-Unlikely anyway.) ------------------------------
     
+        local split_region_pos = split_region:position():samples()
+
+        local sync_pos = split_region:sync_position()
+        local discrepancy = get_discrepancy(sync_pos:samples())
+
+        local new_split_region_pos = split_region_pos - discrepancy -- Subtract here, yes.
+        
+        split_region:set_position(Temporal.timepos_t(new_split_region_pos)) -- Wrap it properly.
+
+      end
+
+    end
 
     ---------------------------------------------------------------------------------------------------------------------
     -------------------------------------------------- ADJUST OVERLAPS --------------------------------------------------
@@ -1615,7 +1624,7 @@ MAJOR REQUIREMENTS:
 
         local transient = user_transients[1] -- Establish (what should be) the *single* transient marker *visibly* present on the region.
 
-        local discrepancy, near_perfect_match = get_single_trans_analysis(transient) -- Send to the *single-TM*-analysis function...
+        local discrepancy = get_discrepancy(transient) -- Send to the *single-TM*-analysis function... ---------
 
         -- In samples:
         local full_repos_amount = discrepancy * -1 -- Invert the discrepancy value to give us the sample-distance to move the region.
