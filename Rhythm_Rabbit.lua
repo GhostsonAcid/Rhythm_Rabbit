@@ -1,6 +1,6 @@
 ardour {
   ["type"] = "EditorAction",
-  name = "Rhythm Rabbit",
+  name = "Rhythm Rabbit (Drum Editor)",
   license = "GPL",
   author = "Joseph K. Lookinland",
   description = [[       This script lets you more efficiently align
@@ -81,7 +81,7 @@ MAJOR REQUIREMENTS:
   ----------------------------------------------------------------------------
 
   local grid_type = Editor:grid_type()
-  local grid_divisions = Editor:get_grid_beat_divisions(grid_type)
+  local grid_divisions = Editor:get_grid_beat_divisions(grid_type) -------------------------------------------------
 
   local sel = Editor:get_selection()
   local region_list = sel and sel.regions and sel.regions:regionlist() --------------------------------------
@@ -172,18 +172,18 @@ MAJOR REQUIREMENTS:
   -- return the nearest two grid lines, *as defined by whatever grid the user has activated in the DAW/editor currently*:
   local function get_nearest_grid_lines(transient)
 
-    local bar_mod = grid_divisions == -1 and 1 or 0
+    local bar_mod = grid_divisions == -1 and 1 or 0 ----------------------------------------
     local beat_div = grid_divisions > 0 and grid_divisions or 1
 
     if grid_divisions == 0 then
-        --print("-Unsupported grid type!") ---------------------- debug! -Need at all?
+        --print("-Unsupported grid type!") ---------------------- debug! -Need at all? ----------------------------- TO-DO: Must Handle via Popup!(?)
         return
     end
 
     local map = Temporal.TempoMap.read()
 
     local transient_sc_pos = map:superclock_at(Temporal.timepos_t(transient))
-    local search_range = Temporal.superclock_ticks_per_second() * 5 -- Establishes a *5-second* search-range before and after the input transient marker.
+    local search_range = Temporal.superclock_ticks_per_second() * 2 -- Establishes a *2-second* search-range before and after the input transient marker.
     local nearest_grid_lines = Temporal.TempoMapPoints() -- Have to feed a *TempoMapPoints() object* into grid() to have it filled properly!
 
     -- "math.max(0, region_sc - search_range)" -to avoid negative values.
@@ -1403,10 +1403,11 @@ MAJOR REQUIREMENTS:
           if poten_split_reg_start >= parent_start and poten_split_reg_end <= parent_end then
 
             split_regions[#split_regions + 1] = {
-              split_region = poten_split_region, -- Determining *just* the newly-manifested regions would have been relatively easy...
-              split_reg_start = poten_split_reg_start, -- Included for sorting (in a moment)...
-              parent_id = parent_id, -- But getting this ID is/was necessary in the creation of overlaps, later on...
-              parent_start = parent_start
+              split_region = poten_split_region,
+              split_reg_pos = poten_split_reg_start, -- Included for sorting, momentarily...
+              split_reg_pos_new = nil, -- We'll mutate this later to the actual new position each will need.
+              parent_id = parent_id, -- Getting this ID is/was necessary in the creation of overlaps, later on.
+              parent_pos = parent_start
             }
             break -- Again, break-out of the 'parent loop' immediately!
 
@@ -1422,12 +1423,12 @@ MAJOR REQUIREMENTS:
     table.sort(split_regions, function(a, b)
 
       -- First, group by original parent's timeline position:
-      if a.parent_start ~= b.parent_start then
-          return a.parent_start < b.parent_start
+      if a.parent_pos ~= b.parent_pos then
+          return a.parent_pos < b.parent_pos
       end
   
       -- Within each parent group, sort children by their own position:
-      return a.split_reg_start < b.split_reg_start
+      return a.split_reg_pos < b.split_reg_pos
   
   end)
 
@@ -1440,7 +1441,7 @@ MAJOR REQUIREMENTS:
     -- The 'tighter' the performance, the closer TMs and SPs will be, and the less likely we'll have to lengthen region starts:
     for _, split_entry in ipairs(split_regions) do
 
-      local split_region = split_entry.split_region ------------------- Correct?
+      local split_region = split_entry.split_region
 
       local split_region_pos = split_region:position():samples()
 
@@ -1493,21 +1494,16 @@ MAJOR REQUIREMENTS:
 
     Session:save_state("", false, false, false, false, false)
 
-    LuaDialog.Message(
-      "Pause!",
-      string.format(
-        "Made it to \"REPOSITION REGIONS\"!"
-      ),
-      LuaDialog.MessageType.Info,
-      LuaDialog.ButtonType.Close
-    ):run()
-
     -- Literally just move each region until the SP = the nearest grid line.
-    -- Not snapping here, but manually positioning. (-Is a snapping binding even available? -Doesn't really matter to me, honestly.)
+    -- Not snapping here, but manually positioning. (-Is a snapping method even available? -Doesn't really matter to me, honestly.)
 
+    -- ... (!!) Also, using *only a single loop* here where we would 'spam' Ardour with repeated probes of region positions/lengths and then
+    -- immediately *reposition* just the current split_region... -this was crashing Ardour like 75% of the time... -___-
+    -- So instead, which so far seems reliable, I've now divided the 'probing' logic and the actual repositioning logic into two separate loops.
+    -- Start with the 'probing loop':
     for _, split_entry in ipairs(split_regions) do
 
-      local split_region = split_entry.split_region ------------------- Correct?
+      local split_region = split_entry.split_region
 
       if split_region:sync_marked() then -- Will skip any missing ones for now. (-Unlikely anyway.) ------------------------------
     
@@ -1516,9 +1512,24 @@ MAJOR REQUIREMENTS:
         local sync_pos = split_region:sync_position()
         local discrepancy = get_discrepancy(sync_pos:samples())
 
-        local new_split_region_pos = split_region_pos - discrepancy -- Subtract here, yes.
-        
-        split_region:set_position(Temporal.timepos_t(new_split_region_pos)) -- Wrap it properly.
+        local split_reg_pos_new = split_region_pos - discrepancy -- *Subtract* here, yes.
+
+        -- Store the calculated position in this particular entry:
+        split_entry.split_reg_pos_new = split_reg_pos_new
+
+      end
+
+    end
+
+    -- NOW, do the actual respositioning of each split_region:
+    for _, split_entry in ipairs(split_regions) do
+
+      local split_region = split_entry.split_region
+      local split_reg_pos_new = split_entry.split_reg_pos_new
+
+      if split_reg_pos_new ~= nil then -- Don't attempt to move to a nil position, of course...
+
+        split_region:set_position(Temporal.timepos_t(split_reg_pos_new)) -- Wrap it properly.
 
       end
 
@@ -1611,7 +1622,7 @@ MAJOR REQUIREMENTS:
 
     for _, split_entry in ipairs(split_regions) do
 
-      local split_region = split_entry.split_region ------------------- Correct?
+      local split_region = split_entry.split_region
       local parent_id = split_entry.parent_id
 
       if parent_id ~= current_parent_id then -- Would mean we're onto a NEW set of 'children' split regions now, therefore...
@@ -1635,8 +1646,14 @@ MAJOR REQUIREMENTS:
         local split_reg_start = split_region:position():samples()
         local split_reg_length = split_region:length():samples()
 
-        if split_reg_start > earlier_split_reg_end_cross_start then -- Need to extend the left-side of this later split_region...
+        local transients = split_region:transients()
+        local user_tm = transients:front() -- There should only be ONE user transient here, and it should be first! --------------------------------
+        --local split_reg_sp = split_region:sync_position()
+        --local split_reg_tm_pos = 
 
+        if split_reg_start > earlier_split_reg_end_cross_start then -- Need to extend the left-side of this later split_region to the appropriate spot...
+                                                                    -- If we don't do this and merely lengthen earlier_split_region (-below), we risk creating
+                                                                    -- a *'double-transient'* situation!
           local samp_to_extend = split_reg_start - earlier_split_reg_end_cross_start
 
           split_region:trim_to (
@@ -1644,16 +1661,16 @@ MAJOR REQUIREMENTS:
             Temporal.timecnt_t(split_reg_length + samp_to_extend)
           )
 
-        elseif split_reg_start < earlier_split_reg_end_cross_start then -- Need to de-extend the right-side of the earlier_split_region...
+        end -- If split_reg_start == earlier_split_reg_end_cross_start, then nothing should happen (-except lengthening the earlier one (-below)), which is fine.
 
-          local samp_to_remove = earlier_split_reg_end_cross_start - split_reg_start
-          local new_length = earlier_split_reg_length - samp_to_remove
+        -- Now, extend ALL lengths (at the ends) of all earlier_split_regions(!):
+        local samp_to_add = user_tm - earlier_split_reg_end + (round_samples(sample_rate/10)) -- Adding a totally arbitrary 1/10 second beyond the TM. --------------- Change? -Turn into setting at the top?
+        local new_length = earlier_split_reg_length + samp_to_add
 
-          earlier_split_region:set_length(Temporal.timecnt_t(new_length)) --------- Should work...
+        earlier_split_region:set_length(Temporal.timecnt_t(new_length))
 
-        end -- If split_reg_start == earlier_split_reg_end_cross_start, then nothing should happen, which is fine.
-
-        earlier_split_region = split_region -- After the operation is complete with the current split_region, mutate it accordingly.
+        -- After the operations are complete (upon the current split_region), mutate it accordingly:
+        earlier_split_region = split_region
 
       else -- First regions of original 'parent' regions should be skipped!
 
