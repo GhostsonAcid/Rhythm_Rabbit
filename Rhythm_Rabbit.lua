@@ -60,6 +60,14 @@ MAJOR REQUIREMENTS:
   local min_before_sp_samp = (min_before_sp_ms / 1000) * sample_rate
   local min_before_sp_samp_round = round_samples(min_before_sp_samp)
 
+  -- This is the amount of time beyond the next region's SP the script gives to a region's *end*.  So, you'll never immediately hear this audio,
+  -- but what it does do is, after a 'Split, Align, & Crossfade' operation, tailor the split regions into a much more convenient
+  -- setup. -I.E., every earlier region is guaranteed to extend beyond the next region's SP, so when you're manually tweaking
+  -- overlap 'crossfades', you never really have to worry about extending/altering the length of the earlier region:
+  local earlier_reg_extra_after_sp_ms = 100 -- 1/10 of a second.
+  local earlier_reg_extra_after_sp_samp = (earlier_reg_extra_after_sp_ms / 1000) * sample_rate
+  local earlier_reg_extra_after_sp_samp_round = round_samples(earlier_reg_extra_after_sp_samp)
+
   -- 'Granular Alignment'-related:
   -- The default percentage used for the "off-ness" value.
   local misalign_percent = 10 -- -250 to +250 acceptable.
@@ -441,8 +449,10 @@ MAJOR REQUIREMENTS:
       }
     },
     { type = "label", title = "" },
-    { type = "label", title = "For descriptions of each option, as well as workflow recommendations," },
-    { type = "label", title = "please select \"Option Descriptions\" from the drop-down menu." }
+    { type = "label", title = "For descriptions of each option as well as workflow recommendations," },
+    { type = "label", title = "please select \"View Descriptions & Additional Info\" from the drop-down menu." },
+    { type = "label", title = "" },
+    { type = "label", title = "Note: All operations automatically save the session first." }
     }
   )
 
@@ -458,6 +468,8 @@ MAJOR REQUIREMENTS:
   --------------------------------------------------------------------------------------------------------------------------------------------
 
   if main_editing_option == "analyze_trans" then
+
+    Session:save_state("", false, false, false, false, false)
 
     local trans_exist = false
     local some_region_locked = false
@@ -604,6 +616,8 @@ MAJOR REQUIREMENTS:
   -----------------------------------------------------------------------------------------------------------------------------------------
 
   if main_editing_option == "mark_trans" then
+
+    Session:save_state("", false, false, false, false, false)
 
     ---------------------- Need to wrap in a rev command!
 
@@ -881,6 +895,8 @@ MAJOR REQUIREMENTS:
 
   if main_editing_option == "align_global" then
 
+    Session:save_state("", false, false, false, false, false)
+
     local trans_exist = false
     local some_region_locked = false
     local locked_regions_table = {}
@@ -1110,15 +1126,15 @@ MAJOR REQUIREMENTS:
 
   if main_editing_option == "split_align_cross" then
 
+    Session:save_state("", false, false, false, false, false)
+
     local trans_exist = false -- Basic check to bypass main loop if no TMs are present.
 
     local no_tm_regions_counter = 0 -- Counters...
     local single_tm_regions_counter = 0
     local multi_tm_regions_counter = 0 -- Need to detect if at least one selected region has *multiple TMs*. -Otherwise,
                                        -- no splitting can take place! -> Then recommend to use 'Adjust Alignment' or w/e.
-    local some_region_locked = false -- Not entirely necessary; could use 'if #locked_regions_table > 0 then'...
-    local locked_regions_table = {}
-    local locked_regions = 0 -- Counter.
+    local some_region_locked = false
 
     -- Initial checks:
     for region in sel.regions:regionlist ():iter () do
@@ -1136,9 +1152,7 @@ MAJOR REQUIREMENTS:
       end
 
       if region:locked() then
-        table.insert(locked_regions_table, region)
-        some_region_locked = true
-        locked_regions = locked_regions + 1
+        some_region_locked = true -- No need to count or store the locked ones in a table this time. -Will just unlock all.
       end
 
     end
@@ -1177,17 +1191,16 @@ MAJOR REQUIREMENTS:
 
     elseif multi_tm_regions_counter >= 1 then -- Being explicit.(?)
 
-      local lock_option
+      local lock_text = ""
+
       if some_region_locked then
-        lock_option = manifest_lock_dialog()
-        if not lock_option then
-          goto show_main_dialog ----------------------------------
-        end
+        lock_text = "Note: Any locked regions will be unlocked to perform this operation."
       end
 
       local split_align_cross_dialog = LuaDialog.Dialog(
         "Split, Align, & Crossfade",
         {
+        { type = "label", title = lock_text},
         { type = "heading", title = "Split Setting:"},
         { type = "label", title = "How much guaranteed, minimum time (in ms) should there be between"},
         { type = "label", title = "the end of an overlap/crossfade and the onset of a transient marker?"},
@@ -1248,13 +1261,16 @@ MAJOR REQUIREMENTS:
 
     end
 
-    -- GENERAL LOGIC FLOW:
-    -- 1: Split once before each transient by protect_before_tm_samp_round + crossfade_samp_round. (-Will adjust more if the SP won't be placeable.)
-    -- 2: 
+    -------------------------------------------------------------------------------------------------------------------
+    -------------------------------------------------- INITIAL SETUP --------------------------------------------------
+    -------------------------------------------------------------------------------------------------------------------
 
-    ---------------------------------------------------------------------------------------------------------------------
-    -------------------------------------------------- SPLIT REGION(S) --------------------------------------------------
-    ---------------------------------------------------------------------------------------------------------------------
+    -- Unlock locked regions, if necessary:
+    if some_region_locked then
+      for region in sel.regions:regionlist():iter() do
+        region:set_locked(false)
+      end
+    end
 
     -- FUNCTIONS: -Move to the top, maybe? ----------------------------- Or only used here???
     local function get_region_ids(playlist)
@@ -1287,8 +1303,6 @@ MAJOR REQUIREMENTS:
       return new_regions
     end
 
-    ------------------------------------------------------
-
     -- According to a quick test, using a region ID to identify a region will ONLY be valid BEFORE splitting it up.
     -- In other words, as soon as a region is split, BOTH new regions get completely new IDs, so...
     -- Going to first establish an initial_selection table to ditch relying on the current selection entirely:
@@ -1315,6 +1329,10 @@ MAJOR REQUIREMENTS:
     table.sort(initial_selection, function(a, b)
       return a.region_start < b.region_start
     end)
+
+    ---------------------------------------------------------------------------------------------------------------------
+    -------------------------------------------------- SPLIT REGION(S) --------------------------------------------------
+    ---------------------------------------------------------------------------------------------------------------------
 
     -- Take basically a 'before snapshot' of initial regions upon the current playlist: ------------ But this is a PROBLEM if I'm eventually going to accept regions across multiple tracks/playlists!
     local playlist = initial_selection[1].region:playlist() -- For now, we just need one region from this playlist (-all should be on the same playlist!).
@@ -1377,9 +1395,9 @@ MAJOR REQUIREMENTS:
 
     end
 
-    -----------------------------------------------------------------------------------------------------------------------------------
-    -------------------------------------------------- ESTABLISH NEW (SPLIT) REGIONS --------------------------------------------------
-    -----------------------------------------------------------------------------------------------------------------------------------
+    ---------------------------------------------------------------------------------------------------------------------------------
+    -------------------------------------------------- ESTABLISH NEW/SPLIT REGIONS --------------------------------------------------
+    ---------------------------------------------------------------------------------------------------------------------------------
 
     -- Establish which regions are our new, split ones:
     local split_regions = {}
@@ -1419,7 +1437,6 @@ MAJOR REQUIREMENTS:
 
     end
  
-    -- Now *sort it*, like we did for initial_selection (-earliest to latest):
     table.sort(split_regions, function(a, b)
 
       -- First, group by original parent's timeline position:
@@ -1430,7 +1447,7 @@ MAJOR REQUIREMENTS:
       -- Within each parent group, sort children by their own position:
       return a.split_reg_pos < b.split_reg_pos
   
-  end)
+    end)
 
     --------------------------------------------------------------------------------------------------------------------------
     -------------------------------------------------- APPLY SYNC POSITIONS --------------------------------------------------
@@ -1472,8 +1489,6 @@ MAJOR REQUIREMENTS:
             Temporal.timepos_t(split_region_pos - start_extension_needed), ----------------------------------
             Temporal.timecnt_t(split_region_length + start_extension_needed)
           )
-    
-          print("Region start altered!") ------------------------------ debug!
 
           -- NOW add the SP:
           split_region:set_sync_position(Temporal.timepos_t(potential_sync_pos))
@@ -1491,8 +1506,6 @@ MAJOR REQUIREMENTS:
     ------------------------------------------------------------------------------------------------------------------------
     -------------------------------------------------- REPOSITION REGIONS --------------------------------------------------
     ------------------------------------------------------------------------------------------------------------------------
-
-    Session:save_state("", false, false, false, false, false)
 
     -- Literally just move each region until the SP = the nearest grid line.
     -- Not snapping here, but manually positioning. (-Is a snapping method even available? -Doesn't really matter to me, honestly.)
@@ -1535,18 +1548,9 @@ MAJOR REQUIREMENTS:
 
     end
 
-    -----------------------------------------------------------------------------------------------------------------------
-    -------------------------------------------------- ADJUST CROSSFADES --------------------------------------------------
-    -----------------------------------------------------------------------------------------------------------------------
-
-    LuaDialog.Message(
-      "Pause!",
-      string.format(
-        "Made it to \"ADJUST CROSSFADES\"!"
-      ),
-      LuaDialog.MessageType.Info,
-      LuaDialog.ButtonType.Close
-    ):run()
+    ------------------------------------------------------------------------------------------------------------------
+    -------------------------------------------------- ADJUST FADES --------------------------------------------------
+    ------------------------------------------------------------------------------------------------------------------
 
     -- How to determine which should be FadeLinear, and which FadeConstant (or user-defined one)? Hmm...
     -- I.E., how to easily tell if certain side-by-side regions were not moved *relative* to eachother?
@@ -1554,7 +1558,7 @@ MAJOR REQUIREMENTS:
 
     local current_parent_id
     local first_reg_of_parent = true
-    local first_reg_of_parent = false --------------------------------------------
+    local last_reg_of_parent = false --------------------------------------------
     
     for _, split_entry in ipairs(split_regions) do
 
@@ -1563,55 +1567,29 @@ MAJOR REQUIREMENTS:
 
       local audio_region = split_region:to_audioregion() -- The fade adjuster bindings are bound to *"AudioRegion"* only!
 
-      if parent_id ~= current_parent_id then
+      if parent_id ~= current_parent_id then -- Start of new 'parent', thus...
         first_reg_of_parent = true
       end
 
-      if first_reg_of_parent then -- Don't adjust the 'Fade In' for ANY first (of a parent) region!
+      if first_reg_of_parent then -- Don't adjust (esp.) the 'Fade In' for ANY first (of a parent) region!
 
-        --audio_region:set_fade_out_length(crossfade_samp_round)
-        --audio_region:set_fade_out_shape(ARDOUR.FadeShape[fade_shape])
-
-        first_reg_of_parent = false -- Flip to false for the next (2nd) region...
         current_parent_id = parent_id
+        first_reg_of_parent = false -- Flip to false for the next (2nd) region...
 
-      elseif last_reg_of_parent then -- Don't adjust the 'Fade Out' for ANY last (of a parent) region! ------- How to determine this? ------------------------------
-
+      else -- Only adjust *fade-ins* for now... -No longer going to adjust both 
+           -- (-which would be essentially pointless given how this script now handles overlaps):
         audio_region:set_fade_in_length(crossfade_samp_round)
-        audio_region:set_fade_in_shape(ARDOUR.FadeShape[fade_shape])
-
-      else -- Adjust both 'Fade Ins and Outs' for all others:
-
-        audio_region:set_fade_in_length(crossfade_samp_round)
-        --audio_region:set_fade_out_length(crossfade_samp_round)
         audio_region:set_fade_in_shape(ARDOUR.FadeShape[fade_shape]) -- Have to insert the string/name this way.
-        --audio_region:set_fade_out_shape(ARDOUR.FadeShape[fade_shape])
 
       end
 
     end
 
-    ----------------------------------------------------------------------------------------------------------------------------------------------------
-    -------------------------------------------------- ADJUST OVERLAPS (+LAYERING, & TRANSPARENCIES?) --------------------------------------------------
-    ----------------------------------------------------------------------------------------------------------------------------------------------------
+    ---------------------------------------------------------------------------------------------------------------------
+    -------------------------------------------------- ADJUST OVERLAPS --------------------------------------------------
+    ---------------------------------------------------------------------------------------------------------------------
 
-    LuaDialog.Message(
-      "Pause!",
-      string.format(
-        "Made it to \"ADJUST OVERLAPS, LAYERING, & TRANSPARENCIES\"!"
-      ),
-      LuaDialog.MessageType.Info,
-      LuaDialog.ButtonType.Close
-    ):run()
-
-    ------------ NEW IDEA!:
-
-    -- I think I should just forget altering indexing, as that's hacky and lame.  Instead, just never use stacked view, or at least never UNTIL
-    -- Paul or Robin (etc.) get to adding a scroll-bar (etc.) to the stacked view.  Anyway, it would be nice to extend each earlier_split_region's
-    -- end-length to (and likely considerably beyond) the nearest, next transient.  That way, manually adjusting crossfading/overlaps later on
-    -- won't require one to first get the latter split_region's start-end out of the way (-shorten it), then lengthen the earlier one's end, then re-lengthen
-    -- the start of the latter region... -That is ANNOYING!  I'll implement this change soon/later...
-    -- Also, this script should then detect what layering/overlap setting(s) is currently in place, and warn the user (or flip it for them)
+    -- TO-DO: Also, this script should detect what layering/overlap setting(s) is currently in place, and warn the user (or flip it for them)
     -- if, say, 'Manual Layering' is currently active. -Also, is that a universal DAW thing?  That would (maybe?) suck if so... -___-
     -- Many things to consider!
 
@@ -1629,15 +1607,20 @@ MAJOR REQUIREMENTS:
         first_reg_of_parent = true -- Will now skip the next block, as it should.
       end
 
-      if not first_reg_of_parent then
+      if first_reg_of_parent then -- First regions of original 'parent' regions should be skipped!
+
+        current_parent_id = parent_id
+        earlier_split_region = split_region -- Establish this one as the earlier one now.
+        first_reg_of_parent = false -- Mutate so the next (2nd) region won't be skipped.
+
+      else
 
         -- In a nutshell, we just need to compare two positions at this point:
         -- 1: The starting position of the later split_region.
-        -- 2: The starting position of the earlier_split_region's final/ending crossfade.
-        -- -Those positions need to line-up. -That's the whole goal with this step.
+        -- 2: The *starting position* of the earlier_split_region's final/ending *crossfade*.
+        -- -Those positions need to (-at a bare minimum-) line-up.
         -- To 'safely' achieve this, however, we must NEVER diminish the length of a latter split_region (from its start),
-        -- as that could actively risk cutting-into our protect_before_tm_ms amount (-as well as the SP & TM themselves).
-        -- So we'll only either: 1: Decrease the length of the earlier_split_region, or 2: 'increase the starting-edge length' of the latter split_region:
+        -- as that could actively risk cutting-into our protect_before_tm_ms amount (-as well as the SP & TM themselves):
         local earlier_split_reg_start = earlier_split_region:position():samples()
         local earlier_split_reg_length = earlier_split_region:length():samples()
         local earlier_split_reg_end = earlier_split_reg_start + earlier_split_reg_length
@@ -1645,15 +1628,14 @@ MAJOR REQUIREMENTS:
 
         local split_reg_start = split_region:position():samples()
         local split_reg_length = split_region:length():samples()
+        local split_reg_sync_pos = split_region:sync_position()
 
-        local transients = split_region:transients()
-        local user_tm = transients:front() -- There should only be ONE user transient here, and it should be first! --------------------------------
-        --local split_reg_sp = split_region:sync_position()
-        --local split_reg_tm_pos = 
+        --local transients = split_region:transients()
+        --local user_tm = transients:front() -- There should only be ONE user transient here, and it should be first! --------------------------------
 
         if split_reg_start > earlier_split_reg_end_cross_start then -- Need to extend the left-side of this later split_region to the appropriate spot...
-                                                                    -- If we don't do this and merely lengthen earlier_split_region (-below), we risk creating
-                                                                    -- a *'double-transient'* situation!
+                                                                    -- If we don't do this and merely lengthen the earlier_split_region (-below), we risk creating
+                                                                    -- a *'double-transient'* situation ! ! !
           local samp_to_extend = split_reg_start - earlier_split_reg_end_cross_start
 
           split_region:trim_to (
@@ -1663,8 +1645,8 @@ MAJOR REQUIREMENTS:
 
         end -- If split_reg_start == earlier_split_reg_end_cross_start, then nothing should happen (-except lengthening the earlier one (-below)), which is fine.
 
-        -- Now, extend ALL lengths (at the ends) of all earlier_split_regions(!):
-        local samp_to_add = user_tm - earlier_split_reg_end + (round_samples(sample_rate/10)) -- Adding a totally arbitrary 1/10 second beyond the TM. --------------- Change? -Turn into setting at the top?
+        -- Now extend (or shrink, in some (likely rare) cases) ALL lengths (at the ends) of all earlier_split_regions(!):
+        local samp_to_add = split_reg_sync_pos:samples() - earlier_split_reg_end + earlier_reg_extra_after_sp_samp_round
         local new_length = earlier_split_reg_length + samp_to_add
 
         earlier_split_region:set_length(Temporal.timecnt_t(new_length))
@@ -1672,13 +1654,20 @@ MAJOR REQUIREMENTS:
         -- After the operations are complete (upon the current split_region), mutate it accordingly:
         earlier_split_region = split_region
 
-      else -- First regions of original 'parent' regions should be skipped!
-
-        current_parent_id = parent_id
-        earlier_split_region = split_region -- Establish this one as the earlier one.
-        first_reg_of_parent = false -- Mutate so the next (2nd) region won't be skipped.
-
       end
+
+    end
+
+    ------------------------------------------------------------------------------------------------------------------------
+    -------------------------------------------------- ADJUST TIME DOMAIN --------------------------------------------------
+    ------------------------------------------------------------------------------------------------------------------------
+
+    -- Flip all 'time domains' to BeatTime!  For now, this will be the 'standard' with this script...
+
+    for _, split_entry in ipairs(split_regions) do
+
+      local split_region = split_entry.split_region
+      split_region:set_position_time_domain(1) -- 0 for AudioTime, 1 for BeatTime. o___o ... ~FINALLY, some simple code! :)
 
     end
 
@@ -1691,6 +1680,8 @@ MAJOR REQUIREMENTS:
   ------------------------------------------------------------------------------------------------------------------------------------------
 
   if main_editing_option == "adj_align" then
+
+    Session:save_state("", false, false, false, false, false)
 
     local some_region_has_multi_trans = false -- Need to detect if any selected region has multiple transient markers on it.
     local all_have_trans = true -- Check if all regions have transients; if not, we will ask to make a new selection!(?)
@@ -1903,6 +1894,7 @@ MAJOR REQUIREMENTS:
 
   if main_editing_option == "man_sync_pos" then
 
+    Session:save_state("", false, false, false, false, false)
 
 
   end
@@ -1914,6 +1906,8 @@ MAJOR REQUIREMENTS:
   --------------------------------------------------------------------------------------------------------------------------------------------------
 
   if main_editing_option == "man_trans" then
+
+    Session:save_state("", false, false, false, false, false)
 
     local trans_exist = false
 
@@ -1977,7 +1971,7 @@ MAJOR REQUIREMENTS:
 
   if main_editing_option == "man_overlap_cross" then
 
-
+    Session:save_state("", false, false, false, false, false)
 
   end
 
@@ -1989,7 +1983,7 @@ MAJOR REQUIREMENTS:
 
   if main_editing_option == "erase_cache" then
 
-
+    Session:save_state("", false, false, false, false, false)
 
   end
 
@@ -2000,6 +1994,8 @@ MAJOR REQUIREMENTS:
   ---------------------------------------------------------------------------------------------------------------------------------------------------
 
   if main_editing_option == "info" then
+
+    Session:save_state("", false, false, false, false, false)
 
     local info_dialog = LuaDialog.Dialog(
       "Descriptions & Additional Info",
