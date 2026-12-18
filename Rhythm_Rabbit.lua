@@ -168,8 +168,8 @@ MAJOR REQUIREMENTS:
 
     region:remove_transient(temp_trans_mark) -- Now remove our temp one...
 
-    table.sort(user_transients, function(a, b) -- And SORT THEM from ***latest to earliest***, for later convenience in 'SAC' logic!
-      return a > b
+    table.sort(user_transients, function(a, b) -- And SORT THEM from ***earliest to latest***.
+      return a < b
     end)
 
     return user_transients, ardour_transients -- And return the differentiated lists.
@@ -714,7 +714,7 @@ MAJOR REQUIREMENTS:
 
             for _, exist_trans in ipairs(user_transients) do
 
-              if   proposed_transient ~= exist_trans then -- Skip ALL identicals...
+              if proposed_transient ~= exist_trans then -- Skip ALL identicals...
 
                 if proposed_transient < exist_trans then
 
@@ -1286,20 +1286,13 @@ MAJOR REQUIREMENTS:
     end
 
     local function get_new_regions(playlist, previous_ids) ---------------- Might want to just insert this into the code below?
-
       local new_regions = {}
-
       for region in playlist:region_list():iter() do
-
         local id_to_check = region:to_stateful():id():to_s()
-  
         if not previous_ids[id_to_check] then
-
           new_regions[#new_regions + 1] = region
-
         end
       end
-
       return new_regions
     end
 
@@ -1345,48 +1338,31 @@ MAJOR REQUIREMENTS:
 
       if region:has_transients() then -- Skip all regions with no TMs whatsoever...
 
-        local continue_splitting = true -- Will flip to false when the last TM for a region has been reached.
-        local region_to_split = region -- Establish the current region we're splitting, which will mutate after a split...
+        -- First, call differentiate_transients *ONCE* (-don't spam Ardour, to help avoid crashing(!)), and log all split-positions:
+        local split_positions = {}
+        local user_transients, ardour_transients = differentiate_transients(region)
 
-        while continue_splitting do
+        if #user_transients > 1 then -- Avoid split logic entirely if the region only has only one transient!
 
-          -- (Re-)Assess user_transients for each region_to_split:
-          local user_transients, ardour_transients = differentiate_transients(region_to_split)
-
-          if #user_transients > 1 then -- Avoid split logic entirely if the region only has one transient!
-
-            -- Note here that we are NOT concerning ourselves with where *sync positions* will ultimately be.
-            -- We will simply split before a transient by the same exact amount each time, and it should
-            -- work in *all* cases, because once we get to the last transient, this should be the *earliest*
-            -- TM we encountered, and therefore that region won't need any splitting before it. (If we did NOT
-            -- stop there, then yes, we could risk trying to split a region *before* it begins, if the TM
-            -- was very early on the region.  But again, we avoid those scenarios completely.)
-            -- Use the FIRST entry, -what should be the *LATEST* TM (due to sorting in differentiate_transients)...
-            -- Each transient in user_transients here is just (-should be-) an absolute sample position:
-            local split_position = user_transients[1] - protect_before_tm_samp_round - crossfade_samp_round
-
-            local playlist = region_to_split:playlist() -- Re-establish the current playlist.
-
-            local initial_region_ids = get_region_ids(playlist) -- Take a 'before snapshot' of initial regions via their ids. ----------
-            playlist:split_region(region_to_split, Temporal.timepos_t(split_position)) -- SPLIT THE REGION!
-            local new_regions = get_new_regions(playlist, initial_region_ids) -- Get newly-created (2) regions/ids. ----------------
-
-            continue_splitting = false -- Temporarily flip to false; will flip back to true if there's still more to split...
-
-            for _, new_region in ipairs(new_regions) do
-
-              local user_transients, ardour_transients = differentiate_transients(new_region)
-
-              if #user_transients > 1 then -- 2 or more! -Needs to be split! (-Only should be *one* of these in new_regions.)
-                region_to_split = new_region -- CRUCIAL: mutate region_to_split to the newest one that needs splitting.
-                continue_splitting = true
-                break -- Breaks out of the new_regions loop; no need to continue looking.
-              end
-              
+          -- Gather ALL split-positions first(!):
+          for i, transient in ipairs(user_transients) do
+            if i > 1 then -- Ignore the first (i.e. earliest (-after sorting in differentiate_transients)) TM, -no need to split before it.
+              local split_position = transient - protect_before_tm_samp_round - crossfade_samp_round
+              table.insert(split_positions, split_position)
             end
+          end
 
-          else
-            continue_splitting = false -- Again, avoid split logic entirely if the region only has one transient!
+        -- Now do all the splitting in sequence based on the contents of split_positions:
+          local region_to_split = region
+
+          for _, split_position in ipairs(split_positions) do
+
+            local inner_initial_region_ids = get_region_ids(playlist)
+            playlist:split_region(region_to_split, Temporal.timepos_t(split_position))
+            local inner_new_regions = get_new_regions(playlist, inner_initial_region_ids)
+
+            region_to_split = inner_new_regions[2] -- The one to split next should always be the 2nd (later) entry. ???? -------------------------
+
           end
 
         end
@@ -1449,6 +1425,15 @@ MAJOR REQUIREMENTS:
   
     end)
 
+    LuaDialog.Message(
+      "Apply sp Pause!",
+      string.format(
+        "Therdfshdfhsdfjsdfjsdf"
+      ),
+      LuaDialog.MessageType.Info,
+      LuaDialog.ButtonType.Close
+    ):run()
+
     --------------------------------------------------------------------------------------------------------------------------
     -------------------------------------------------- APPLY SYNC POSITIONS --------------------------------------------------
     --------------------------------------------------------------------------------------------------------------------------
@@ -1503,6 +1488,15 @@ MAJOR REQUIREMENTS:
 
     end
 
+    LuaDialog.Message(
+      "REPOSITION Pause!",
+      string.format(
+        "Therdfshdfhsdfjsdfjsdf"
+      ),
+      LuaDialog.MessageType.Info,
+      LuaDialog.ButtonType.Close
+    ):run()
+
     ------------------------------------------------------------------------------------------------------------------------
     -------------------------------------------------- REPOSITION REGIONS --------------------------------------------------
     ------------------------------------------------------------------------------------------------------------------------
@@ -1544,9 +1538,20 @@ MAJOR REQUIREMENTS:
 
         split_region:set_position(Temporal.timepos_t(split_reg_pos_new)) -- Wrap it properly.
 
+        ARDOUR.LuaAPI.usleep(5000) -- Pause for 5 ms ---------------------------
+
       end
 
     end
+
+    LuaDialog.Message(
+      "fades Pause!",
+      string.format(
+        "Therdfshdfhsdfjsdfjsdf"
+      ),
+      LuaDialog.MessageType.Info,
+      LuaDialog.ButtonType.Close
+    ):run()
 
     ------------------------------------------------------------------------------------------------------------------
     -------------------------------------------------- ADJUST FADES --------------------------------------------------
@@ -1584,6 +1589,15 @@ MAJOR REQUIREMENTS:
       end
 
     end
+
+    LuaDialog.Message(
+      "OVERLAPS Pause!",
+      string.format(
+        "Therdfshdfhsdfjsdfjsdf"
+      ),
+      LuaDialog.MessageType.Info,
+      LuaDialog.ButtonType.Close
+    ):run()
 
     ---------------------------------------------------------------------------------------------------------------------
     -------------------------------------------------- ADJUST OVERLAPS --------------------------------------------------
@@ -1657,6 +1671,15 @@ MAJOR REQUIREMENTS:
       end
 
     end
+
+    LuaDialog.Message(
+      "TD Pause!",
+      string.format(
+        "Therdfshdfhsdfjsdfjsdf"
+      ),
+      LuaDialog.MessageType.Info,
+      LuaDialog.ButtonType.Close
+    ):run()
 
     ------------------------------------------------------------------------------------------------------------------------
     -------------------------------------------------- ADJUST TIME DOMAIN --------------------------------------------------
