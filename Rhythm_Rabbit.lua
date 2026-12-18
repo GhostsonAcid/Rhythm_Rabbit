@@ -28,13 +28,19 @@ MAJOR REQUIREMENTS:
 
   local sample_rate = Session:nominal_sample_rate()
 
+  local function round_samples(value)
+    return value >= 0
+        and math.floor(value + 0.5)
+        or math.ceil(value - 0.5)
+  end
+
   -- This list here should ultimately contain ALL user-definable values/defaults/settings (-for easiest access):
 
   -- 'Analyze Transients'-related:
   local near_perf_match_thresh_ms = 0.23 -- A value in ms(!); rounds to 10 samples @ 44100 SR, and 11 samples @ 48000; -too little? -too much? Hmm...
   local near_perf_match_thresh_samp = (near_perf_match_thresh_ms / 1000) * sample_rate
   -- Need to now round it to the nearest sample for later use:
-  local near_perf_match_thresh_samp_round = near_perf_match_thresh_samp >= 0 and math.floor(near_perf_match_thresh_samp + 0.5) or math.ceil(near_perf_match_thresh_samp - 0.5)
+  local near_perf_match_thresh_samp_round = round_samples(near_perf_match_thresh_samp)
 
   -- Mark Transients related:
   -- Establish a length of time where if a detected trans. marker is this close to an existing one, we won't create one there.  
@@ -46,13 +52,13 @@ MAJOR REQUIREMENTS:
   -- The default amount of time to preserve *before* each TM during spliting and 'crossfade' operations:
   local protect_before_tm_ms = 3 -- Value in ms.
   local protect_before_tm_samp = (protect_before_tm_ms / 1000) * sample_rate -- Establishing now to check against worst_trans_lag during Split, Align, & Cross...
-  local protect_before_tm_samp_round = protect_before_tm_samp >= 0 and math.floor(protect_before_tm_samp + 0.5) or math.ceil(protect_before_tm_samp - 0.5)
+  local protect_before_tm_samp_round = round_samples(protect_before_tm_samp)
 
   -- *Similar* to protect_before_tm_ms, this will ensure a certain amount of time from the *start* of a region to the onset of a SP.
   -- This effectively replaces an arbitrary 100 samples I was using initially:
   local min_before_sp_ms = 5 -- Setting at 1/2 the current crossfade default; feel free to change.
   local min_before_sp_samp = (min_before_sp_ms / 1000) * sample_rate
-  local min_before_sp_samp_round = min_before_sp_samp >= 0 and math.floor(min_before_sp_samp + 0.5) or math.ceil(min_before_sp_samp - 0.5)
+  local min_before_sp_samp_round = round_samples(min_before_sp_samp)
 
   -- 'Granular Alignment'-related:
   -- The default percentage used for the "off-ness" value.
@@ -63,7 +69,7 @@ MAJOR REQUIREMENTS:
   -- ms amount to overlap and cross-fade regions by:
   local crossfade_ms = 10 -- Value in ms.
   local crossfade_samp = (crossfade_ms / 1000) * sample_rate -- Establishing now to check against worst_trans_lag during Split, Align, & Cross...
-  local crossfade_samp_round = crossfade_samp >= 0 and math.floor(crossfade_samp + 0.5) or math.ceil(crossfade_samp - 0.5)
+  local crossfade_samp_round = round_samples(crossfade_samp)
   -- Either: FadeLinear, FadeConstantPower, FadeSymmetric, FadeSlow, or FadeFast.
   -- -Probably don't include alternatives as dd-menu items? Hmm... -------------------------
   --local fade_shape_same_audio = "FadeLinear"
@@ -417,6 +423,7 @@ MAJOR REQUIREMENTS:
                                                       -- 3: Remove all Sync Positions. (-Good if you want to just ditch them at a certain point; still, warn the user!) -Just SPs? -Doesn't alter TimeDomain? Hmm...
                                                       -- 4: Flip all TimeDomains to BeatTime.
                                                       -- 5: Flip all TimeDomains to AudioTime.
+                                                      -- 6: Update SPs. (-Could've moved TMs, so we could just move SPs relatively, too? Hmm, Idk...)
                                                       -- -> Note to the user: To reposition Sync Positions relative to Transient Markers,
                                                       -- please use "Option 5: Adjust Alignment" from the main window.(?)
       ["7: Manage Transient Markers"] = "man_trans", -- Could include:
@@ -518,14 +525,14 @@ MAJOR REQUIREMENTS:
     -- It's not crucial simply for analysis here... But to remain consistent with e.g. 'Align Globally',
     -- we should first ensure that the value used is a *whole sample* (positive or negative).
     -- Using this basic math, any already-whole integer sample amounts should remain the same:
-    local average_discrepancy_round = average_discrepancy >= 0 and math.floor(average_discrepancy + 0.5) or math.ceil(average_discrepancy - 0.5)
+    local average_discrepancy_round = round_samples(average_discrepancy)
 
     -- Convert stuff for the popup:
     local average_discrepancy_round_ms = (average_discrepancy_round / sample_rate) * 1000
 
-    local average_trans_ahead_round = average_trans_ahead >= 0 and math.floor(average_trans_ahead + 0.5) or math.ceil(average_trans_ahead - 0.5)
+    local average_trans_ahead_round = round_samples(average_trans_ahead)
     local average_trans_ahead_round_ms = (average_trans_ahead_round / sample_rate) * 1000
-    local average_trans_lag_round = average_trans_lag >= 0 and math.floor(average_trans_lag + 0.5) or math.ceil(average_trans_lag - 0.5)
+    local average_trans_lag_round = round_samples(average_trans_lag)
     local average_trans_lag_round_ms = (average_trans_lag_round / sample_rate) * 1000
 
     local worst_trans_ahead_ms = (worst_trans_ahead / sample_rate) * 1000
@@ -924,7 +931,7 @@ MAJOR REQUIREMENTS:
           near_perf_matches =
             get_trans_analysis(sel.regions:regionlist()) -- Give it the *current selection*, which is fine in this case.
 
-    local average_discrepancy_round = average_discrepancy >= 0 and math.floor(average_discrepancy + 0.5) or math.ceil(average_discrepancy - 0.5)
+    local average_discrepancy_round = round_samples(average_discrepancy)
 
     if average_discrepancy_round > 1 or average_discrepancy_round < -1 then -- Only reposition regions if they need to be *by more than 1 sample* in either direction!
 
@@ -993,9 +1000,9 @@ MAJOR REQUIREMENTS:
       local average_discrepancy_round_ms = (average_discrepancy_round / sample_rate) * 1000
       local average_discrepancy_round_ms_inv = average_discrepancy_round_ms * -1
 
-      local new_average_trans_ahead_round = new_average_trans_ahead >= 0 and math.floor(new_average_trans_ahead + 0.5) or math.ceil(new_average_trans_ahead - 0.5)
+      local new_average_trans_ahead_round = round_samples(new_average_trans_ahead)
       local new_average_trans_ahead_round_ms = (new_average_trans_ahead_round / sample_rate) * 1000
-      local new_average_trans_lag_round = new_average_trans_lag >= 0 and math.floor(new_average_trans_lag + 0.5) or math.ceil(new_average_trans_lag - 0.5)
+      local new_average_trans_lag_round = round_samples(new_average_trans_lag)
       local new_average_trans_lag_round_ms = (new_average_trans_lag_round / sample_rate) * 1000
 
       local new_worst_trans_ahead_ms = (new_worst_trans_ahead / sample_rate) * 1000
@@ -1210,7 +1217,7 @@ MAJOR REQUIREMENTS:
             ["4: Slow"] = "FadeSlow",
             ["5: Fast"] = "FadeFast"
           },
-          default = "2: Constant Power"
+          default = "2: Constant Power" ------------------------------- Try "fade_shape" instead?
         },
         { type = "label", title = ""} -- Spacer.
         }
@@ -1223,7 +1230,7 @@ MAJOR REQUIREMENTS:
       protect_before_tm_ms_choice = split_align_cross_result["protect_before_tm_ms"]
       if protect_before_tm_ms_choice ~= protect_before_tm_ms then -- Mutate all accordingly...
         protect_before_tm_samp = (protect_before_tm_ms_choice / 1000) * sample_rate
-        protect_before_tm_samp_round = protect_before_tm_samp >= 0 and math.floor(protect_before_tm_samp + 0.5) or math.ceil(protect_before_tm_samp - 0.5)
+        protect_before_tm_samp_round = round_samples(protect_before_tm_samp)
       end
 
       misalign_percent_choice = split_align_cross_result["misalign_percent"] -- Mutates misalign_percent accordingly.
@@ -1234,7 +1241,7 @@ MAJOR REQUIREMENTS:
       crossfade_ms_choice = split_align_cross_result["crossfade_ms"]
       if crossfade_ms_choice ~= crossfade_ms then
         crossfade_samp = (crossfade_ms_choice / 1000) * sample_rate
-        crossfade_samp_round = crossfade_samp >= 0 and math.floor(crossfade_samp + 0.5) or math.ceil(crossfade_samp - 0.5)
+        crossfade_samp_round = round_samples(crossfade_samp)
       end
 
       fade_shape = split_align_cross_result["fade_shape"]
@@ -1249,7 +1256,7 @@ MAJOR REQUIREMENTS:
     -------------------------------------------------- SPLIT REGION(S) --------------------------------------------------
     ---------------------------------------------------------------------------------------------------------------------
 
-    -- FUNCTIONS: -Move to the top, maybe? ----------------------------- Or only used here?
+    -- FUNCTIONS: -Move to the top, maybe? ----------------------------- Or only used here???
     local function get_region_ids(playlist)
 
       local region_ids = {}
@@ -1262,15 +1269,18 @@ MAJOR REQUIREMENTS:
       return region_ids
     end
 
-    local function get_new_regions(playlist, previous_ids)
+    local function get_new_regions(playlist, previous_ids) ---------------- Might want to just insert this into the code below?
 
       local new_regions = {}
 
       for region in playlist:region_list():iter() do
-        local id = region:to_stateful():id():to_s()
+
+        local id_to_check = region:to_stateful():id():to_s()
   
-        if not previous_ids[id] then
+        if not previous_ids[id_to_check] then
+
           new_regions[#new_regions + 1] = region
+
         end
       end
 
@@ -1287,20 +1297,23 @@ MAJOR REQUIREMENTS:
     -- Will includes the full, original selection, whether or not some don't have any TMs, etc.:
     for region in sel.regions:regionlist():iter() do
 
-        local region_position = region:position():samples()
-        local region_id = region:to_stateful():id():to_s()
+      local region_id = region:to_stateful():id():to_s()
+      local region_start = region:position():samples()
+      local region_length = region:length():samples()
+      local region_end = region_start + region_length
 
-        initial_selection[#initial_selection + 1] = {
-            id = region_id,
-            region = region,
-            position = region_position
-        }
+      initial_selection[#initial_selection + 1] = {
+        region = region,
+        region_id = region_id,
+        region_start = region_start,
+        region_end = region_end
+      }
 
     end
 
     -- Now sort initial_selection from earliest to latest regions (for 'visual convenience' only(?), really):
     table.sort(initial_selection, function(a, b)
-        return a.position < b.position
+      return a.region_start < b.region_start
     end)
 
     -- Take basically a 'before snapshot' of initial regions upon the current playlist: ------------ But this is a PROBLEM if I'm eventually going to accept regions across multiple tracks/playlists!
@@ -1336,9 +1349,9 @@ MAJOR REQUIREMENTS:
 
             local playlist = region_to_split:playlist() -- Re-establish the current playlist.
 
-            local initial_region_ids = get_region_ids(playlist) -- Take a 'before snapshot' of initial regions via their ids.
+            local initial_region_ids = get_region_ids(playlist) -- Take a 'before snapshot' of initial regions via their ids. ----------
             playlist:split_region(region_to_split, Temporal.timepos_t(split_position)) -- SPLIT THE REGION!
-            local new_regions = get_new_regions(playlist, initial_region_ids) -- Get newly-created regions/ids.
+            local new_regions = get_new_regions(playlist, initial_region_ids) -- Get newly-created (2) regions/ids. ----------------
 
             continue_splitting = false -- Temporarily flip to false; will flip back to true if there's still more to split...
 
@@ -1364,7 +1377,59 @@ MAJOR REQUIREMENTS:
 
     end
 
-    local split_regions = get_new_regions(playlist, initial_region_ids)
+    -----------------------------------------------------------------------------------------------------------------------------------
+    -------------------------------------------------- ESTABLISH NEW (SPLIT) REGIONS --------------------------------------------------
+    -----------------------------------------------------------------------------------------------------------------------------------
+
+    -- Establish which regions are our new, split ones:
+    local split_regions = {}
+
+    for poten_split_region in playlist:region_list():iter() do --------------------- Shouldn't I be 'rescanning'/re-establishing "playlist"???
+
+      local id_to_check = poten_split_region:to_stateful():id():to_s() -- Just check the ID first...
+
+      if not initial_region_ids[id_to_check] then -- If it passes this, then it *will/should* be inserted into split_regions!
+
+        local poten_split_reg_start = poten_split_region:position():samples()
+        local poten_split_reg_length = poten_split_region:length():samples()
+        local poten_split_reg_end = poten_split_reg_start + poten_split_reg_length
+
+        for _, parent in ipairs(initial_selection) do -- Check poten_split_region against original parents' starts and ends...
+                                                      -- -My hacky/lame(?) way to pinpoint which split_region came from which un-split 'parent'...
+          local parent_id = parent.region_id           -- Since initial_selection was sorted earliest to latest, it seems important to immediately break
+          local parent_start = parent.region_start     -- out of this loop once a match has been found (below), to avoid potential situations where another,
+          local parent_end = parent.region_end         -- later parent's start and end conditions could *also* (but incorrectly) match to the region...
+
+          if poten_split_reg_start >= parent_start and poten_split_reg_end <= parent_end then
+
+            split_regions[#split_regions + 1] = {
+              split_region = poten_split_region, -- Determining *just* the newly-manifested regions would have been relatively easy...
+              split_reg_start = poten_split_reg_start, -- Included for sorting (in a moment)...
+              parent_id = parent_id, -- But getting this ID is/was necessary in the creation of overlaps, later on...
+              parent_start = parent_start
+            }
+            break -- Again, break-out of the 'parent loop' immediately!
+
+          end
+
+        end
+
+      end
+
+    end
+ 
+    -- Now *sort it*, like we did for initial_selection (-earliest to latest):
+    table.sort(split_regions, function(a, b)
+
+      -- First, group by original parent's timeline position:
+      if a.parent_start ~= b.parent_start then
+          return a.parent_start < b.parent_start
+      end
+  
+      -- Within each parent group, sort children by their own position:
+      return a.split_reg_start < b.split_reg_start
+  
+  end)
 
     --------------------------------------------------------------------------------------------------------------------------
     -------------------------------------------------- APPLY SYNC POSITIONS --------------------------------------------------
@@ -1373,7 +1438,9 @@ MAJOR REQUIREMENTS:
     -- Here we need to ensure that each SP is actually place-able on a *visible* portion of each region.
     -- For this, we may have to extend the region forward by a certain amount, depending on the SP, etc..
     -- The 'tighter' the performance, the closer TMs and SPs will be, and the less likely we'll have to lengthen region starts:
-    for _, split_region in ipairs(split_regions) do
+    for _, split_entry in ipairs(split_regions) do
+
+      local split_region = split_entry.split_region ------------------- Correct?
 
       local split_region_pos = split_region:position():samples()
 
@@ -1384,7 +1451,7 @@ MAJOR REQUIREMENTS:
       -- get_discrepancy returns "discrepancy", which can be - or +: negative means the TM is early; positive means it's late.
       -- Multiply by misalign_frac to give us the appropriate, user-defined sample-distance the SP needs to be from the TM:
       local tm_to_sp_samp = get_discrepancy(transient) * misalign_frac
-      local tm_to_sp_samp_round = tm_to_sp_samp >= 0 and math.floor(tm_to_sp_samp + 0.5) or math.ceil(tm_to_sp_samp - 0.5) -- Need to round this to the nearest sample before feeding into set_sync_position(). 
+      local tm_to_sp_samp_round = round_samples(tm_to_sp_samp) -- Need to round this to the nearest sample before feeding into set_sync_position(). 
 
       local potential_sync_pos = transient - tm_to_sp_samp_round -- Subtract here, confirmed.
 
@@ -1424,10 +1491,23 @@ MAJOR REQUIREMENTS:
     -------------------------------------------------- REPOSITION REGIONS --------------------------------------------------
     ------------------------------------------------------------------------------------------------------------------------
 
+    Session:save_state("", false, false, false, false, false)
+
+    LuaDialog.Message(
+      "Pause!",
+      string.format(
+        "Made it to \"REPOSITION REGIONS\"!"
+      ),
+      LuaDialog.MessageType.Info,
+      LuaDialog.ButtonType.Close
+    ):run()
+
     -- Literally just move each region until the SP = the nearest grid line.
     -- Not snapping here, but manually positioning. (-Is a snapping binding even available? -Doesn't really matter to me, honestly.)
 
-    for _, split_region in ipairs(split_regions) do
+    for _, split_entry in ipairs(split_regions) do
+
+      local split_region = split_entry.split_region ------------------- Correct?
 
       if split_region:sync_marked() then -- Will skip any missing ones for now. (-Unlikely anyway.) ------------------------------
     
@@ -1444,21 +1524,146 @@ MAJOR REQUIREMENTS:
 
     end
 
-    ---------------------------------------------------------------------------------------------------------------------
-    -------------------------------------------------- ADJUST OVERLAPS --------------------------------------------------
-    ---------------------------------------------------------------------------------------------------------------------
+    -----------------------------------------------------------------------------------------------------------------------
+    -------------------------------------------------- ADJUST CROSSFADES --------------------------------------------------
+    -----------------------------------------------------------------------------------------------------------------------
 
-    -- Extend/shrink starts (and ends???) to match crossfade_ms.(?)
-
-    ---------------------------------------------------------------------------------------------------------------------------------------------------
-    -------------------------------------------------- ADJUST CROSSFADES, LAYERING, & TRANSPARENCIES --------------------------------------------------
-    ---------------------------------------------------------------------------------------------------------------------------------------------------
+    LuaDialog.Message(
+      "Pause!",
+      string.format(
+        "Made it to \"ADJUST CROSSFADES\"!"
+      ),
+      LuaDialog.MessageType.Info,
+      LuaDialog.ButtonType.Close
+    ):run()
 
     -- How to determine which should be FadeLinear, and which FadeConstant (or user-defined one)? Hmm...
     -- I.E., how to easily tell if certain side-by-side regions were not moved *relative* to eachother?
     -- ... Or, disregard this and just use FadeConstant (etc.) or FadeLinear for ALL fades? Hmm.....
 
+    local current_parent_id
+    local first_reg_of_parent = true
+    local first_reg_of_parent = false --------------------------------------------
+    
+    for _, split_entry in ipairs(split_regions) do
 
+      local split_region = split_entry.split_region
+      local parent_id = split_entry.parent_id
+
+      local audio_region = split_region:to_audioregion() -- The fade adjuster bindings are bound to *"AudioRegion"* only!
+
+      if parent_id ~= current_parent_id then
+        first_reg_of_parent = true
+      end
+
+      if first_reg_of_parent then -- Don't adjust the 'Fade In' for ANY first (of a parent) region!
+
+        --audio_region:set_fade_out_length(crossfade_samp_round)
+        --audio_region:set_fade_out_shape(ARDOUR.FadeShape[fade_shape])
+
+        first_reg_of_parent = false -- Flip to false for the next (2nd) region...
+        current_parent_id = parent_id
+
+      elseif last_reg_of_parent then -- Don't adjust the 'Fade Out' for ANY last (of a parent) region! ------- How to determine this? ------------------------------
+
+        audio_region:set_fade_in_length(crossfade_samp_round)
+        audio_region:set_fade_in_shape(ARDOUR.FadeShape[fade_shape])
+
+      else -- Adjust both 'Fade Ins and Outs' for all others:
+
+        audio_region:set_fade_in_length(crossfade_samp_round)
+        --audio_region:set_fade_out_length(crossfade_samp_round)
+        audio_region:set_fade_in_shape(ARDOUR.FadeShape[fade_shape]) -- Have to insert the string/name this way.
+        --audio_region:set_fade_out_shape(ARDOUR.FadeShape[fade_shape])
+
+      end
+
+    end
+
+    ----------------------------------------------------------------------------------------------------------------------------------------------------
+    -------------------------------------------------- ADJUST OVERLAPS (+LAYERING, & TRANSPARENCIES?) --------------------------------------------------
+    ----------------------------------------------------------------------------------------------------------------------------------------------------
+
+    LuaDialog.Message(
+      "Pause!",
+      string.format(
+        "Made it to \"ADJUST OVERLAPS, LAYERING, & TRANSPARENCIES\"!"
+      ),
+      LuaDialog.MessageType.Info,
+      LuaDialog.ButtonType.Close
+    ):run()
+
+    ------------ NEW IDEA!:
+
+    -- I think I should just forget altering indexing, as that's hacky and lame.  Instead, just never use stacked view, or at least never UNTIL
+    -- Paul or Robin (etc.) get to adding a scroll-bar (etc.) to the stacked view.  Anyway, it would be nice to extend each earlier_split_region's
+    -- end-length to (and likely considerably beyond) the nearest, next transient.  That way, manually adjusting crossfading/overlaps later on
+    -- won't require one to first get the latter split_region's start-end out of the way (-shorten it), then lengthen the earlier one's end, then re-lengthen
+    -- the start of the latter region... -That is ANNOYING!  I'll implement this change soon/later...
+    -- Also, this script should then detect what layering/overlap setting(s) is currently in place, and warn the user (or flip it for them)
+    -- if, say, 'Manual Layering' is currently active. -Also, is that a universal DAW thing?  That would (maybe?) suck if so... -___-
+    -- Many things to consider!
+
+    local earlier_split_region = nil
+    local region_later = nil
+    local first_reg_of_parent = true
+    local current_parent_id
+
+    for _, split_entry in ipairs(split_regions) do
+
+      local split_region = split_entry.split_region ------------------- Correct?
+      local parent_id = split_entry.parent_id
+
+      if parent_id ~= current_parent_id then -- Would mean we're onto a NEW set of 'children' split regions now, therefore...
+        first_reg_of_parent = true -- Will now skip the next block, as it should.
+      end
+
+      if not first_reg_of_parent then
+
+        -- In a nutshell, we just need to compare two positions at this point:
+        -- 1: The starting position of the later split_region.
+        -- 2: The starting position of the earlier_split_region's final/ending crossfade.
+        -- -Those positions need to line-up. -That's the whole goal with this step.
+        -- To 'safely' achieve this, however, we must NEVER diminish the length of a latter split_region (from its start),
+        -- as that could actively risk cutting-into our protect_before_tm_ms amount (-as well as the SP & TM themselves).
+        -- So we'll only either: 1: Decrease the length of the earlier_split_region, or 2: 'increase the starting-edge length' of the latter split_region:
+        local earlier_split_reg_start = earlier_split_region:position():samples()
+        local earlier_split_reg_length = earlier_split_region:length():samples()
+        local earlier_split_reg_end = earlier_split_reg_start + earlier_split_reg_length
+        local earlier_split_reg_end_cross_start = earlier_split_reg_end - crossfade_samp_round
+
+        local split_reg_start = split_region:position():samples()
+        local split_reg_length = split_region:length():samples()
+
+        if split_reg_start > earlier_split_reg_end_cross_start then -- Need to extend the left-side of this later split_region...
+
+          local samp_to_extend = split_reg_start - earlier_split_reg_end_cross_start
+
+          split_region:trim_to (
+            Temporal.timepos_t(split_reg_start - samp_to_extend),
+            Temporal.timecnt_t(split_reg_length + samp_to_extend)
+          )
+
+        elseif split_reg_start < earlier_split_reg_end_cross_start then -- Need to de-extend the right-side of the earlier_split_region...
+
+          local samp_to_remove = earlier_split_reg_end_cross_start - split_reg_start
+          local new_length = earlier_split_reg_length - samp_to_remove
+
+          earlier_split_region:set_length(Temporal.timecnt_t(new_length)) --------- Should work...
+
+        end -- If split_reg_start == earlier_split_reg_end_cross_start, then nothing should happen, which is fine.
+
+        earlier_split_region = split_region -- After the operation is complete with the current split_region, mutate it accordingly.
+
+      else -- First regions of original 'parent' regions should be skipped!
+
+        current_parent_id = parent_id
+        earlier_split_region = split_region -- Establish this one as the earlier one.
+        first_reg_of_parent = false -- Mutate so the next (2nd) region won't be skipped.
+
+      end
+
+    end
 
   end
 
