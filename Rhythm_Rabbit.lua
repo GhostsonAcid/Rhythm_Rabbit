@@ -1330,7 +1330,10 @@ MAJOR REQUIREMENTS:
         region = region,
         region_id = region_id,
         region_start = region_start,
-        region_end = region_end
+        region_end = region_end,
+        user_transients = {}, -- Saving NOW, so we will NOT have to invoke differentiate_transients again during SP creation, which *might* be causing crashing...
+        --user_transients = {}, -- Definitely won't use this.
+        split_positions = {}
       }
 
     end
@@ -1341,6 +1344,49 @@ MAJOR REQUIREMENTS:
     end)
 
     if debug_pause and debug_pause_popup("SAC: Initial Setup") then return end
+
+
+
+
+    for _, selection_entry in ipairs(initial_selection) do
+
+      local region = selection_entry.region
+    
+      if region:has_transients() then -- Skip regions with no TMs whatsoever...
+    
+        -- Call differentiate_transients ONCE for this original region:
+        local user_transients, ardour_transients = differentiate_transients(region)
+    
+        -- Store the results directly inside the corresponding selection entry:
+        selection_entry.user_transients = user_transients
+        --selection_entry.ardour_transients = ardour_transients -- No need to save this.
+    
+        if #user_transients > 1 then -- Avoid split logic if there's only one transient!
+    
+          -- Gather ALL split-positions:
+          for i, transient in ipairs(user_transients) do
+    
+            if i > 1 then -- Ignore the first (earliest) TM.
+    
+              local split_position =
+                transient - protect_before_tm_samp_round - crossfade_samp_round
+    
+              table.insert(selection_entry.split_positions, split_position)
+    
+            end
+    
+          end
+    
+        end
+    
+      end
+    
+    end
+
+
+
+
+
 
     ---------------------------------------------------------------------------------------------------------------------
     -------------------------------------------------- SPLIT REGION(S) --------------------------------------------------
@@ -1371,7 +1417,7 @@ MAJOR REQUIREMENTS:
             end
           end
 
-        -- Now do all the splitting in sequence based on the contents of split_positions:
+          -- Now do all the splitting in sequence based on the contents of split_positions:
           local region_to_split = region
 
           for _, split_position in ipairs(split_positions) do
@@ -1421,6 +1467,7 @@ MAJOR REQUIREMENTS:
               split_region = poten_split_region,
               split_reg_pos = poten_split_reg_start, -- Included for sorting, momentarily...
               split_reg_pos_new = nil, -- We'll mutate this later to the actual new position each will need.
+              split_reg_tm = nil,
               split_reg_sp = nil,
               parent_id = parent_id, -- Getting this ID is/was necessary in the creation of overlaps, later on.
               parent_pos = parent_start
@@ -1459,8 +1506,7 @@ MAJOR REQUIREMENTS:
     for _, split_entry in ipairs(split_regions) do
 
       local split_region = split_entry.split_region
-
-      local split_region_pos = split_region:position():samples()
+      local split_reg_pos = split_entry.split_reg_pos
 
       local user_transients, ardour_transients = differentiate_transients(split_region)      
       local transient = user_transients[1] -- Should only be x1 TM at this point; again, represented as an absolute sample position.
@@ -1474,19 +1520,19 @@ MAJOR REQUIREMENTS:
       local potential_sync_pos = transient - tm_to_sp_samp_round -- Subtract here, confirmed.
 
        -- Now check the potential_sync_pos against min_before_sp_samp_round to keep any created SP 'well away' from a starting/left-side edge:
-      if potential_sync_pos - min_before_sp_samp_round < split_region_pos then
+      if potential_sync_pos - min_before_sp_samp_round < split_reg_pos then
 
         -- Calculate how much extra length (in samples) we need to extend the start/left-side of the region by:
-        local start_extension_needed = split_region_pos - potential_sync_pos + min_before_sp_samp_round
+        local start_extension_needed = split_reg_pos - potential_sync_pos + min_before_sp_samp_round
 
         local split_region_start = split_region:start():samples()
         local split_region_length = split_region:length():samples()
     
         -- Make sure there is enough waveform to extend backwards/left: ---------------------- If not, then what? -Keep track of this?
-        if split_region_pos >= start_extension_needed and split_region_start >= start_extension_needed then
+        if split_reg_pos >= start_extension_needed and split_region_start >= start_extension_needed then
     
           split_region:trim_to (
-            Temporal.timepos_t(split_region_pos - start_extension_needed), ----------------------------------
+            Temporal.timepos_t(split_reg_pos - start_extension_needed), ----------------------------------
             Temporal.timecnt_t(split_region_length + start_extension_needed)
           )
 
@@ -1506,69 +1552,6 @@ MAJOR REQUIREMENTS:
     end
 
     if debug_pause and debug_pause_popup("SAC: Apply Sync Positions") then return end
-
-    ------------------------------------------------------------------------------------------------------------------------
-    -------------------------------------------------- REPOSITION REGIONS --------------------------------------------------
-    ------------------------------------------------------------------------------------------------------------------------
-
-    -- Literally just move each region until the SP = the nearest grid line.
-    -- Not snapping here, but manually positioning. (-Is a snapping method even available? -Doesn't really matter to me, honestly.)
-
-    -- ... (!!) Also, using *only a single loop* here where we would 'spam' Ardour with repeated probes of region positions/lengths and then
-    -- immediately *reposition* just the current split_region... -this was crashing Ardour like 75% of the time... -___-
-    -- So instead, which so far seems reliable, I've now divided the 'probing' logic and the actual repositioning logic into two separate loops.
-    -- Start with the 'probing loop':
-    for _, split_entry in ipairs(split_regions) do
-
-      local split_region = split_entry.split_region
-      local split_region_pos = split_entry.split_reg_pos
-      local split_reg_sp = split_entry.split_reg_sp
-
-      if split_region:sync_marked() then -- Will skip any missing ones for now. (-Unlikely anyway.) ------------------------------
-
-        local discrepancy = get_discrepancy(split_reg_sp)
-        local split_reg_pos_new = split_region_pos - discrepancy -- *Subtract* here, yes.
-
-        -- Store the calculated position in this particular entry:
-        split_entry.split_reg_pos_new = split_reg_pos_new
-
-      end
-
-    end
-
-    for _, split_entry in ipairs(split_regions) do
-
-      local split_reg_pos_new = split_entry.split_reg_pos_new
-      print("split_reg_pos_new: " .. split_reg_pos_new)
-
-    end
-
-    if debug_pause and debug_pause_popup("SAC: New Positions Calculation") then return end
-
-    -- NOW, do the actual respositioning of each split_region:
-    for _, split_entry in ipairs(split_regions) do
-
-      local split_region = split_entry.split_region
-      local split_reg_pos_new = split_entry.split_reg_pos_new
-
-      if split_reg_pos_new ~= nil then -- Don't attempt to move to a nil position, of course...
-
-        split_region:set_position(Temporal.timepos_t(split_reg_pos_new)) -- Wrap it properly.
-
-        --ARDOUR.LuaAPI.usleep(5000) -- Pause for 5 ms ---------------------------
-
-        -- Wait for the next audio process cycle:
-        local callback_ok = ARDOUR.LuaAPI.wait_for_process_callback(0, 1000)
-
-        if not callback_ok then
-          print("WARNING: Timed out waiting for audio process callback.")
-        end
-
-      end
-
-    end
-
-    if debug_pause and debug_pause_popup("SAC: Repositioning Regions") then return end
 
     ------------------------------------------------------------------------------------------------------------------
     -------------------------------------------------- ADJUST FADES --------------------------------------------------
@@ -1609,6 +1592,79 @@ MAJOR REQUIREMENTS:
 
     if debug_pause and debug_pause_popup("SAC: Fades Added") then return end
 
+    ------------------------------------------------------------------------------------------------------------------------
+    -------------------------------------------------- ADJUST TIME DOMAIN --------------------------------------------------
+    ------------------------------------------------------------------------------------------------------------------------
+
+    -- Flip all 'time domains' to BeatTime!  For now, this will be the 'standard' with this script...
+
+    for _, split_entry in ipairs(split_regions) do
+
+      local split_region = split_entry.split_region
+      split_region:set_position_time_domain(1) -- 0 for AudioTime, 1 for BeatTime. o___o ... ~FINALLY, some simple code! :)
+
+    end
+
+    if debug_pause and debug_pause_popup("SAC: Adjust Time Domain") then return end
+
+    ------------------------------------------------------------------------------------------------------------------------
+    -------------------------------------------------- REPOSITION REGIONS --------------------------------------------------
+    ------------------------------------------------------------------------------------------------------------------------
+
+    -- Literally just move each region until the SP = the nearest grid line.
+    -- Not snapping here, but manually positioning. (-Is a snapping method even available? -Doesn't really matter to me, honestly.)
+
+    -- ... (!!) Also, using *only a single loop* here where we would 'spam' Ardour with repeated probes of region positions/lengths and then
+    -- immediately *reposition* just the current split_region... -this was crashing Ardour like 75% of the time... -___-
+    -- So instead, which so far seems reliable, I've now divided the 'probing' logic and the actual repositioning logic into two separate loops.
+    -- Start with the 'probing loop':
+    for _, split_entry in ipairs(split_regions) do
+
+      local split_region = split_entry.split_region
+      local split_reg_pos = split_entry.split_reg_pos
+      local split_reg_sp = split_entry.split_reg_sp
+      local discrepancy = get_discrepancy(split_reg_sp)
+      local split_reg_pos_new = split_reg_pos - discrepancy -- *Subtract* here, yes.
+
+      -- Store the calculated position in this particular entry:
+      split_entry.split_reg_pos_new = split_reg_pos_new
+
+    end
+
+    for _, split_entry in ipairs(split_regions) do
+
+      local split_reg_pos_new = split_entry.split_reg_pos_new
+      print("split_reg_pos_new: " .. split_reg_pos_new)
+
+    end
+
+    if debug_pause and debug_pause_popup("SAC: New Positions Calculation") then return end
+
+    -- NOW, do the actual respositioning of each split_region:
+    for _, split_entry in ipairs(split_regions) do
+
+      local split_region = split_entry.split_region
+      local split_reg_pos_new = split_entry.split_reg_pos_new
+
+      if split_reg_pos_new ~= nil then -- Don't attempt to move to a nil position, of course...
+
+        split_region:set_position(Temporal.timepos_t(split_reg_pos_new)) -- Wrap it properly.
+
+        --ARDOUR.LuaAPI.usleep(5000) -- Pause for 5 ms -----------------------------------------------------------------
+
+        -- Wait for the next audio process cycle:
+        local callback_ok = ARDOUR.LuaAPI.wait_for_process_callback(0, 1000)
+
+        if not callback_ok then
+          print("WARNING: Timed out waiting for audio process callback.")
+        end
+
+      end
+
+    end
+
+    if debug_pause and debug_pause_popup("SAC: Repositioning Regions") then return end
+
     ---------------------------------------------------------------------------------------------------------------------
     -------------------------------------------------- ADJUST OVERLAPS --------------------------------------------------
     ---------------------------------------------------------------------------------------------------------------------
@@ -1631,11 +1687,11 @@ MAJOR REQUIREMENTS:
         first_reg_of_parent = true -- Will now skip the next block, as it should.
       end
 
-      if first_reg_of_parent then -- First regions of original 'parent' regions should be skipped!
+      if first_reg_of_parent then -- First regions of original 'parent' regions should be (initially) skipped! -Still will adjust each, maybe, but as an *earlier_split_region*.
 
         current_parent_id = parent_id
         earlier_split_region = split_region -- Establish this one as the earlier one now.
-        first_reg_of_parent = false -- Mutate so the next (2nd) region won't be skipped.
+        first_reg_of_parent = false -- Mutate so the next (2nd) region won't be skipped like this.
 
       else
 
@@ -1683,21 +1739,6 @@ MAJOR REQUIREMENTS:
     end
 
     if debug_pause and debug_pause_popup("SAC: Adjust Overlaps") then return end
-
-    ------------------------------------------------------------------------------------------------------------------------
-    -------------------------------------------------- ADJUST TIME DOMAIN --------------------------------------------------
-    ------------------------------------------------------------------------------------------------------------------------
-
-    -- Flip all 'time domains' to BeatTime!  For now, this will be the 'standard' with this script...
-
-    for _, split_entry in ipairs(split_regions) do
-
-      local split_region = split_entry.split_region
-      split_region:set_position_time_domain(1) -- 0 for AudioTime, 1 for BeatTime. o___o ... ~FINALLY, some simple code! :)
-
-    end
-
-    if debug_pause and debug_pause_popup("SAC: Adjust Time Domain") then return end
 
   end
 
