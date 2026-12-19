@@ -88,6 +88,23 @@ MAJOR REQUIREMENTS:
   -------------- Initial Checks and Establish Global Functions ---------------
   ----------------------------------------------------------------------------
 
+  -- Set to true to enable certain pauses between processing "steps":
+  local debug_pause = false
+
+  function debug_pause_popup(step) -- Feed it some "step" string to insert some text about the current step that just completed.
+    local popup = LuaDialog.Dialog("Interruption Popup...", {
+      { type = "label", title = "This processing step has now completed:" },
+      { type = "heading", title = tostring(step) } -- Show the step that just completed.
+    })
+
+    local result = popup:run()
+    if not result then
+      return true -- User hit Close; this will stop the script.
+    else
+      return false -- User hit OK; this will allow the script to continue as normal.
+    end
+  end
+
   local grid_type = Editor:grid_type()
   local grid_divisions = Editor:get_grid_beat_divisions(grid_type) -------------------------------------------------
 
@@ -1323,6 +1340,8 @@ MAJOR REQUIREMENTS:
       return a.region_start < b.region_start
     end)
 
+    if debug_pause and debug_pause_popup("SAC: Initial Setup") then return end
+
     ---------------------------------------------------------------------------------------------------------------------
     -------------------------------------------------- SPLIT REGION(S) --------------------------------------------------
     ---------------------------------------------------------------------------------------------------------------------
@@ -1371,6 +1390,8 @@ MAJOR REQUIREMENTS:
 
     end
 
+    if debug_pause and debug_pause_popup("SAC: Split Regions") then return end
+
     ---------------------------------------------------------------------------------------------------------------------------------
     -------------------------------------------------- ESTABLISH NEW/SPLIT REGIONS --------------------------------------------------
     ---------------------------------------------------------------------------------------------------------------------------------
@@ -1400,6 +1421,7 @@ MAJOR REQUIREMENTS:
               split_region = poten_split_region,
               split_reg_pos = poten_split_reg_start, -- Included for sorting, momentarily...
               split_reg_pos_new = nil, -- We'll mutate this later to the actual new position each will need.
+              split_reg_sp = nil,
               parent_id = parent_id, -- Getting this ID is/was necessary in the creation of overlaps, later on.
               parent_pos = parent_start
             }
@@ -1425,14 +1447,7 @@ MAJOR REQUIREMENTS:
   
     end)
 
-    LuaDialog.Message(
-      "Apply sp Pause!",
-      string.format(
-        "Therdfshdfhsdfjsdfjsdf"
-      ),
-      LuaDialog.MessageType.Info,
-      LuaDialog.ButtonType.Close
-    ):run()
+    if debug_pause and debug_pause_popup("SAC: Establish Split Regions") then return end
 
     --------------------------------------------------------------------------------------------------------------------------
     -------------------------------------------------- APPLY SYNC POSITIONS --------------------------------------------------
@@ -1477,25 +1492,20 @@ MAJOR REQUIREMENTS:
 
           -- NOW add the SP:
           split_region:set_sync_position(Temporal.timepos_t(potential_sync_pos))
+          split_entry.split_reg_sp = potential_sync_pos
 
         end
 
       else
         -- Set the sync position immediately, as it's guaranteed to be in a visible place, and one that respects min_before_sp_samp_round:
         split_region:set_sync_position(Temporal.timepos_t(potential_sync_pos))
+        split_entry.split_reg_sp = potential_sync_pos
 
       end
 
     end
 
-    LuaDialog.Message(
-      "REPOSITION Pause!",
-      string.format(
-        "Therdfshdfhsdfjsdfjsdf"
-      ),
-      LuaDialog.MessageType.Info,
-      LuaDialog.ButtonType.Close
-    ):run()
+    if debug_pause and debug_pause_popup("SAC: Apply Sync Positions") then return end
 
     ------------------------------------------------------------------------------------------------------------------------
     -------------------------------------------------- REPOSITION REGIONS --------------------------------------------------
@@ -1511,14 +1521,12 @@ MAJOR REQUIREMENTS:
     for _, split_entry in ipairs(split_regions) do
 
       local split_region = split_entry.split_region
+      local split_region_pos = split_entry.split_reg_pos
+      local split_reg_sp = split_entry.split_reg_sp
 
       if split_region:sync_marked() then -- Will skip any missing ones for now. (-Unlikely anyway.) ------------------------------
-    
-        local split_region_pos = split_region:position():samples()
 
-        local sync_pos = split_region:sync_position()
-        local discrepancy = get_discrepancy(sync_pos:samples())
-
+        local discrepancy = get_discrepancy(split_reg_sp)
         local split_reg_pos_new = split_region_pos - discrepancy -- *Subtract* here, yes.
 
         -- Store the calculated position in this particular entry:
@@ -1527,6 +1535,15 @@ MAJOR REQUIREMENTS:
       end
 
     end
+
+    for _, split_entry in ipairs(split_regions) do
+
+      local split_reg_pos_new = split_entry.split_reg_pos_new
+      print("split_reg_pos_new: " .. split_reg_pos_new)
+
+    end
+
+    if debug_pause and debug_pause_popup("SAC: New Positions Calculation") then return end
 
     -- NOW, do the actual respositioning of each split_region:
     for _, split_entry in ipairs(split_regions) do
@@ -1538,20 +1555,20 @@ MAJOR REQUIREMENTS:
 
         split_region:set_position(Temporal.timepos_t(split_reg_pos_new)) -- Wrap it properly.
 
-        ARDOUR.LuaAPI.usleep(5000) -- Pause for 5 ms ---------------------------
+        --ARDOUR.LuaAPI.usleep(5000) -- Pause for 5 ms ---------------------------
+
+        -- Wait for the next audio process cycle:
+        local callback_ok = ARDOUR.LuaAPI.wait_for_process_callback(0, 1000)
+
+        if not callback_ok then
+          print("WARNING: Timed out waiting for audio process callback.")
+        end
 
       end
 
     end
 
-    LuaDialog.Message(
-      "fades Pause!",
-      string.format(
-        "Therdfshdfhsdfjsdfjsdf"
-      ),
-      LuaDialog.MessageType.Info,
-      LuaDialog.ButtonType.Close
-    ):run()
+    if debug_pause and debug_pause_popup("SAC: Repositioning Regions") then return end
 
     ------------------------------------------------------------------------------------------------------------------
     -------------------------------------------------- ADJUST FADES --------------------------------------------------
@@ -1590,14 +1607,7 @@ MAJOR REQUIREMENTS:
 
     end
 
-    LuaDialog.Message(
-      "OVERLAPS Pause!",
-      string.format(
-        "Therdfshdfhsdfjsdfjsdf"
-      ),
-      LuaDialog.MessageType.Info,
-      LuaDialog.ButtonType.Close
-    ):run()
+    if debug_pause and debug_pause_popup("SAC: Fades Added") then return end
 
     ---------------------------------------------------------------------------------------------------------------------
     -------------------------------------------------- ADJUST OVERLAPS --------------------------------------------------
@@ -1672,14 +1682,7 @@ MAJOR REQUIREMENTS:
 
     end
 
-    LuaDialog.Message(
-      "TD Pause!",
-      string.format(
-        "Therdfshdfhsdfjsdfjsdf"
-      ),
-      LuaDialog.MessageType.Info,
-      LuaDialog.ButtonType.Close
-    ):run()
+    if debug_pause and debug_pause_popup("SAC: Adjust Overlaps") then return end
 
     ------------------------------------------------------------------------------------------------------------------------
     -------------------------------------------------- ADJUST TIME DOMAIN --------------------------------------------------
@@ -1693,6 +1696,8 @@ MAJOR REQUIREMENTS:
       split_region:set_position_time_domain(1) -- 0 for AudioTime, 1 for BeatTime. o___o ... ~FINALLY, some simple code! :)
 
     end
+
+    if debug_pause and debug_pause_popup("SAC: Adjust Time Domain") then return end
 
   end
 
