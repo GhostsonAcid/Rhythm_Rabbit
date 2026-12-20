@@ -1289,7 +1289,7 @@ MAJOR REQUIREMENTS:
       end
     end
 
-    -- FUNCTIONS: -Move to the top, maybe? ----------------------------- Or only used here???
+    -- FUNCTION(S): -Move to the top, maybe? ----------------------------- Or only used here???
     local function get_region_ids(playlist)
 
       local region_ids = {}
@@ -1300,17 +1300,6 @@ MAJOR REQUIREMENTS:
       end
 
       return region_ids
-    end
-
-    local function get_new_regions(playlist, previous_ids) ---------------- Might want to just insert this into the code below?
-      local new_regions = {}
-      for region in playlist:region_list():iter() do
-        local id_to_check = region:to_stateful():id():to_s()
-        if not previous_ids[id_to_check] then
-          new_regions[#new_regions + 1] = region
-        end
-      end
-      return new_regions
     end
 
     -- According to a quick test, using a region ID to identify a region will ONLY be valid BEFORE splitting it up.
@@ -1326,14 +1315,39 @@ MAJOR REQUIREMENTS:
       local region_length = region:length():samples()
       local region_end = region_start + region_length
 
+      local user_transients = {}
+      local split_positions = {}
+
+      if region:has_transients() then -- Skip regions with no TMs whatsoever...
+    
+        -- Call differentiate_transients ONCE for this original region:
+        user_transients = differentiate_transients(region) -- Don't need or care about any returned ardour_transients, btw.
+    
+        if #user_transients > 1 then -- Avoid any split logic if there's only one transient!
+    
+          -- Gather ALL split-positions:
+          for i, transient in ipairs(user_transients) do
+    
+            if i > 1 then -- Ignore the first (earliest) TM, as we'll
+    
+              local split_position = transient - protect_before_tm_samp_round - crossfade_samp_round
+              table.insert(split_positions, split_position)
+    
+            end
+    
+          end
+    
+        end
+    
+      end
+
       initial_selection[#initial_selection + 1] = {
         region = region,
         region_id = region_id,
         region_start = region_start,
         region_end = region_end,
-        user_transients = {}, -- Saving NOW, so we will NOT have to invoke differentiate_transients again during SP creation, which *might* be causing crashing...
-        --user_transients = {}, -- Definitely won't use this.
-        split_positions = {}
+        user_transients = user_transients, -- Saving NOW, so we will NOT have to invoke differentiate_transients again during SP creation, which *may* have been causing crashing...
+        split_positions = split_positions
       }
 
     end
@@ -1345,140 +1359,112 @@ MAJOR REQUIREMENTS:
 
     if debug_pause and debug_pause_popup("SAC: Initial Setup") then return end
 
-
-
-
-    for _, selection_entry in ipairs(initial_selection) do
-
-      local region = selection_entry.region
-    
-      if region:has_transients() then -- Skip regions with no TMs whatsoever...
-    
-        -- Call differentiate_transients ONCE for this original region:
-        local user_transients, ardour_transients = differentiate_transients(region)
-    
-        -- Store the results directly inside the corresponding selection entry:
-        selection_entry.user_transients = user_transients
-        --selection_entry.ardour_transients = ardour_transients -- No need to save this.
-    
-        if #user_transients > 1 then -- Avoid split logic if there's only one transient!
-    
-          -- Gather ALL split-positions:
-          for i, transient in ipairs(user_transients) do
-    
-            if i > 1 then -- Ignore the first (earliest) TM.
-    
-              local split_position =
-                transient - protect_before_tm_samp_round - crossfade_samp_round
-    
-              table.insert(selection_entry.split_positions, split_position)
-    
-            end
-    
-          end
-    
-        end
-    
-      end
-    
-    end
-
-
-
-
-
-
     ---------------------------------------------------------------------------------------------------------------------
     -------------------------------------------------- SPLIT REGION(S) --------------------------------------------------
     ---------------------------------------------------------------------------------------------------------------------
+
+    -- Establish our 'main' table to store all newly-created regions after all our region-splitting:
+    local split_regions = {}
 
     -- Take basically a 'before snapshot' of initial regions upon the current playlist: ------------ But this is a PROBLEM if I'm eventually going to accept regions across multiple tracks/playlists!
     local playlist = initial_selection[1].region:playlist() -- For now, we just need one region from this playlist (-all should be on the same playlist!).
     local initial_region_ids = get_region_ids(playlist)
 
     -- Begin processing the *initial, un-split* regions... ----------------------------------------------------------------------
-    for _, entry in ipairs(initial_selection) do
+    for _, parent in ipairs(initial_selection) do
 
-      local region = entry.region -- Establish the "region" portion from the table/array for this entry.
+      local parent_reg = parent.region -- Establish the "region" portion from the table/array for this entry/"parent".
+      local parent_id = parent.region_id    
+      local parent_start = parent.region_start 
+      local split_positions = parent.split_positions
 
-      if region:has_transients() then -- Skip all regions with no TMs whatsoever...
+      if #split_positions >= 1 then
 
-        -- First, call differentiate_transients *ONCE* (-don't spam Ardour, to help avoid crashing(!)), and log all split-positions:
-        local split_positions = {}
-        local user_transients, ardour_transients = differentiate_transients(region)
+        local region_to_split = parent_reg -- Start with the parent_reg, of course; will mutate soon as 'parents'/'children' are split...
 
-        if #user_transients > 1 then -- Avoid split logic entirely if the region only has only one transient!
+        local current_split_pos_num = 0
+        local last_split = false
+        local total_split_positions = #split_positions
 
-          -- Gather ALL split-positions first(!):
-          for i, transient in ipairs(user_transients) do
-            if i > 1 then -- Ignore the first (i.e. earliest (-after sorting in differentiate_transients)) TM, -no need to split before it.
-              local split_position = transient - protect_before_tm_samp_round - crossfade_samp_round
-              table.insert(split_positions, split_position)
+        for _, split_position in ipairs(split_positions) do
+
+          current_split_pos_num = current_split_pos_num + 1
+
+          -- Get a 'snapshot' of all of the current region IDs on this one track's playlist:
+          local inner_initial_region_ids = get_region_ids(playlist)
+
+          -- Make the split:
+          playlist:split_region(region_to_split, Temporal.timepos_t(split_position))
+
+          -- Now, find the *2* newly-created regions:
+          local two_new_regions = {}
+
+          for poten_new_region in playlist:region_list():iter() do -- LOOP!
+
+            local id_to_check = poten_new_region:to_stateful():id():to_s()
+            local poten_split_reg_start = poten_new_region:position():samples()
+
+            local stop_checking = false
+
+            -- TO-DO: I next need to implement a way to insert split_reg_tm here as well!
+            -- Hmm... And keep in mind for later: When MOVING/repositioning a region, split_reg_tm (and split_reg_sp) will become
+            -- inaccurate!  It makes me wonder if I should use a relative sample value instead then... Hmm...
+            --------------------------------------------------------------------------------------------------------------
+
+            if not inner_initial_region_ids[id_to_check] then -- The region is NEW! -It MUST be added to at least two_new_regions...
+                                                              -- Only *first/left-side* regions should be added to split_regions, UNLESS this was the last split...
+              two_new_regions[#two_new_regions + 1] = poten_new_region -- So add it to two_new_regions.
+
+              if #two_new_regions < 2 then
+
+                split_regions[#split_regions + 1] = {
+                  parent_id = parent_id, -- Getting this ID is/was necessary in the creation of overlaps, later on.
+                  parent_pos = parent_start,
+                  split_region = poten_new_region,
+                  split_reg_pos = poten_split_reg_start, -- Included for sorting, momentarily...
+                  split_reg_pos_new = nil, -- We'll mutate this later to the actual new position each will need.
+                  split_reg_tm = nil,
+                  split_reg_sp = nil
+                }
+
+              elseif #two_new_regions == 2 then
+
+                stop_checking = true -- No need to continue checking if the two have been identified!
+
+                if current_split_pos_num == total_split_positions then -- For FINAL splits/split-positions, we MUST now include that right-side region into split_regions!!!
+
+                  split_regions[#split_regions + 1] = {
+                    parent_id = parent_id,
+                    parent_pos = parent_start,
+                    split_region = poten_new_region,
+                    split_reg_pos = poten_split_reg_start,
+                    split_reg_pos_new = nil,
+                    split_reg_tm = nil,
+                    split_reg_sp = nil
+                  }
+
+                end
+
+              end
+
+              if stop_checking then
+                break -- Will break from the 'for poten_new_region' loop...
+              end
+
             end
-          end
-
-          -- Now do all the splitting in sequence based on the contents of split_positions:
-          local region_to_split = region
-
-          for _, split_position in ipairs(split_positions) do
-
-            local inner_initial_region_ids = get_region_ids(playlist)
-            playlist:split_region(region_to_split, Temporal.timepos_t(split_position))
-            local inner_new_regions = get_new_regions(playlist, inner_initial_region_ids)
-
-            region_to_split = inner_new_regions[2] -- The one to split next should always be the 2nd (later) entry. ???? -------------------------
 
           end
+
+          -- Now sort the two_new_regions from earliest to latest, just to make sure the next region_to_split will be correct:
+          table.sort(two_new_regions, function(a, b)
+            return a:position():samples() < b:position():samples()
+          end)
+
+          region_to_split = two_new_regions[2] -- The one to split next should always be the 2nd (later) entry. ???? -------------------------
 
         end
 
-      end -- Skip regions with no TMs...
-
-    end
-
-    if debug_pause and debug_pause_popup("SAC: Split Regions") then return end
-
-    ---------------------------------------------------------------------------------------------------------------------------------
-    -------------------------------------------------- ESTABLISH NEW/SPLIT REGIONS --------------------------------------------------
-    ---------------------------------------------------------------------------------------------------------------------------------
-
-    -- Establish which regions are our new, split ones:
-    local split_regions = {}
-
-    for poten_split_region in playlist:region_list():iter() do --------------------- Shouldn't I be 'rescanning'/re-establishing "playlist"???
-
-      local id_to_check = poten_split_region:to_stateful():id():to_s() -- Just check the ID first...
-
-      if not initial_region_ids[id_to_check] then -- If it passes this, then it *will/should* be inserted into split_regions!
-
-        local poten_split_reg_start = poten_split_region:position():samples()
-        local poten_split_reg_length = poten_split_region:length():samples()
-        local poten_split_reg_end = poten_split_reg_start + poten_split_reg_length
-
-        for _, parent in ipairs(initial_selection) do -- Check poten_split_region against original parents' starts and ends...
-                                                      -- -My hacky/lame(?) way to pinpoint which split_region came from which un-split 'parent'...
-          local parent_id = parent.region_id           -- Since initial_selection was sorted earliest to latest, it seems important to immediately break
-          local parent_start = parent.region_start     -- out of this loop once a match has been found (below), to avoid potential situations where another,
-          local parent_end = parent.region_end         -- later parent's start and end conditions could *also* (but incorrectly) match to the region...
-
-          if poten_split_reg_start >= parent_start and poten_split_reg_end <= parent_end then
-
-            split_regions[#split_regions + 1] = {
-              split_region = poten_split_region,
-              split_reg_pos = poten_split_reg_start, -- Included for sorting, momentarily...
-              split_reg_pos_new = nil, -- We'll mutate this later to the actual new position each will need.
-              split_reg_tm = nil,
-              split_reg_sp = nil,
-              parent_id = parent_id, -- Getting this ID is/was necessary in the creation of overlaps, later on.
-              parent_pos = parent_start
-            }
-            break -- Again, break-out of the 'parent loop' immediately!
-
-          end
-
-        end
-
-      end
+      end -- Skip regions with no SPs.
 
     end
  
@@ -1494,7 +1480,7 @@ MAJOR REQUIREMENTS:
   
     end)
 
-    if debug_pause and debug_pause_popup("SAC: Establish Split Regions") then return end
+    if debug_pause and debug_pause_popup("SAC: Split Regions") then return end
 
     --------------------------------------------------------------------------------------------------------------------------
     -------------------------------------------------- APPLY SYNC POSITIONS --------------------------------------------------
@@ -1552,60 +1538,6 @@ MAJOR REQUIREMENTS:
     end
 
     if debug_pause and debug_pause_popup("SAC: Apply Sync Positions") then return end
-
-    ------------------------------------------------------------------------------------------------------------------
-    -------------------------------------------------- ADJUST FADES --------------------------------------------------
-    ------------------------------------------------------------------------------------------------------------------
-
-    -- How to determine which should be FadeLinear, and which FadeConstant (or user-defined one)? Hmm...
-    -- I.E., how to easily tell if certain side-by-side regions were not moved *relative* to eachother?
-    -- ... Or, disregard this and just use FadeConstant (etc.) or FadeLinear for ALL fades? Hmm.....
-
-    local current_parent_id
-    local first_reg_of_parent = true
-    local last_reg_of_parent = false --------------------------------------------
-    
-    for _, split_entry in ipairs(split_regions) do
-
-      local split_region = split_entry.split_region
-      local parent_id = split_entry.parent_id
-
-      local audio_region = split_region:to_audioregion() -- The fade adjuster bindings are bound to *"AudioRegion"* only!
-
-      if parent_id ~= current_parent_id then -- Start of new 'parent', thus...
-        first_reg_of_parent = true
-      end
-
-      if first_reg_of_parent then -- Don't adjust (esp.) the 'Fade In' for ANY first (of a parent) region!
-
-        current_parent_id = parent_id
-        first_reg_of_parent = false -- Flip to false for the next (2nd) region...
-
-      else -- Only adjust *fade-ins* for now... -No longer going to adjust both 
-           -- (-which would be essentially pointless given how this script now handles overlaps):
-        audio_region:set_fade_in_length(crossfade_samp_round)
-        audio_region:set_fade_in_shape(ARDOUR.FadeShape[fade_shape]) -- Have to insert the string/name this way.
-
-      end
-
-    end
-
-    if debug_pause and debug_pause_popup("SAC: Fades Added") then return end
-
-    ------------------------------------------------------------------------------------------------------------------------
-    -------------------------------------------------- ADJUST TIME DOMAIN --------------------------------------------------
-    ------------------------------------------------------------------------------------------------------------------------
-
-    -- Flip all 'time domains' to BeatTime!  For now, this will be the 'standard' with this script...
-
-    for _, split_entry in ipairs(split_regions) do
-
-      local split_region = split_entry.split_region
-      split_region:set_position_time_domain(1) -- 0 for AudioTime, 1 for BeatTime. o___o ... ~FINALLY, some simple code! :)
-
-    end
-
-    if debug_pause and debug_pause_popup("SAC: Adjust Time Domain") then return end
 
     ------------------------------------------------------------------------------------------------------------------------
     -------------------------------------------------- REPOSITION REGIONS --------------------------------------------------
@@ -1739,6 +1671,60 @@ MAJOR REQUIREMENTS:
     end
 
     if debug_pause and debug_pause_popup("SAC: Adjust Overlaps") then return end
+
+    ------------------------------------------------------------------------------------------------------------------
+    -------------------------------------------------- ADJUST FADES --------------------------------------------------
+    ------------------------------------------------------------------------------------------------------------------
+
+    -- How to determine which should be FadeLinear, and which FadeConstant (or user-defined one)? Hmm...
+    -- I.E., how to easily tell if certain side-by-side regions were not moved *relative* to eachother?
+    -- ... Or, disregard this and just use FadeConstant (etc.) or FadeLinear for ALL fades? Hmm.....
+
+    local current_parent_id
+    local first_reg_of_parent = true
+    local last_reg_of_parent = false --------------------------------------------
+    
+    for _, split_entry in ipairs(split_regions) do
+
+      local split_region = split_entry.split_region
+      local parent_id = split_entry.parent_id
+
+      local audio_region = split_region:to_audioregion() -- The fade adjuster bindings are bound to *"AudioRegion"* only!
+
+      if parent_id ~= current_parent_id then -- Start of new 'parent', thus...
+        first_reg_of_parent = true
+      end
+
+      if first_reg_of_parent then -- Don't adjust (esp.) the 'Fade In' for ANY first (of a parent) region!
+
+        current_parent_id = parent_id
+        first_reg_of_parent = false -- Flip to false for the next (2nd) region...
+
+      else -- Only adjust *fade-ins* for now... -No longer going to adjust both 
+           -- (-which would be essentially pointless given how this script now handles overlaps):
+        audio_region:set_fade_in_length(crossfade_samp_round)
+        audio_region:set_fade_in_shape(ARDOUR.FadeShape[fade_shape]) -- Have to insert the string/name this way.
+
+      end
+
+    end
+
+    if debug_pause and debug_pause_popup("SAC: Fades Added") then return end
+
+    ------------------------------------------------------------------------------------------------------------------------
+    -------------------------------------------------- ADJUST TIME DOMAIN --------------------------------------------------
+    ------------------------------------------------------------------------------------------------------------------------
+
+    -- Flip all 'time domains' to BeatTime!  For now, this will be the 'standard' with this script...
+
+    for _, split_entry in ipairs(split_regions) do
+
+      local split_region = split_entry.split_region
+      split_region:set_position_time_domain(1) -- 0 for AudioTime, 1 for BeatTime. o___o ... ~FINALLY, some simple code! :)
+
+    end
+
+    if debug_pause and debug_pause_popup("SAC: Adjust Time Domain") then return end
 
   end
 
