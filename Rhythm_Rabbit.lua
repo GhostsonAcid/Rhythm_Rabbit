@@ -1307,13 +1307,13 @@ MAJOR REQUIREMENTS:
     -- Going to first establish an initial_selection table to ditch relying on the current selection entirely:
     local initial_selection = {}
 
-    -- Will includes the full, original selection, whether or not some don't have any TMs, etc.:
+    -- Now we will include ONLY the regions in the selection that have *at least one TM* (-those we can reposition/adjust later):
     for region in sel.regions:regionlist():iter() do
 
       local region_id = region:to_stateful():id():to_s()
-      local region_start = region:position():samples()
+      local region_pos = region:position():samples()
       local region_length = region:length():samples()
-      local region_end = region_start + region_length
+      local region_end = region_pos + region_length
 
       local user_transients = {}
       local split_positions = {}
@@ -1330,6 +1330,7 @@ MAJOR REQUIREMENTS:
     
             if i > 1 then -- Ignore the first (earliest) TM, as we'll
     
+              -- We'll create a split position before each TM at the exact, relative place; we'll adjust to needed 'trim' later on:
               local split_position = transient - protect_before_tm_samp_round - crossfade_samp_round
               table.insert(split_positions, split_position)
     
@@ -1338,30 +1339,30 @@ MAJOR REQUIREMENTS:
           end
     
         end
+
+        initial_selection[#initial_selection + 1] = {
+          region = region,
+          region_id = region_id,
+          region_pos = region_pos,
+          region_end = region_end,
+          user_transients = user_transients, -- Saving NOW, so we will NOT have to invoke differentiate_transients again during SP creation, which *may* have been causing crashing...
+          split_positions = split_positions
+        }
     
       end
-
-      initial_selection[#initial_selection + 1] = {
-        region = region,
-        region_id = region_id,
-        region_start = region_start,
-        region_end = region_end,
-        user_transients = user_transients, -- Saving NOW, so we will NOT have to invoke differentiate_transients again during SP creation, which *may* have been causing crashing...
-        split_positions = split_positions
-      }
 
     end
 
     -- Now sort initial_selection from earliest to latest regions (for 'visual convenience' only(?), really):
     table.sort(initial_selection, function(a, b)
-      return a.region_start < b.region_start
+      return a.region_pos < b.region_pos
     end)
 
     if debug_pause and debug_pause_popup("SAC: Initial Setup") then return end
 
-    ---------------------------------------------------------------------------------------------------------------------
-    -------------------------------------------------- SPLIT REGION(S) --------------------------------------------------
-    ---------------------------------------------------------------------------------------------------------------------
+    -------------------------------------------------------------------------------------------------------------------------------------
+    -------------------------------------------------- SPLIT & ESTABLISH SPLIT REGIONS --------------------------------------------------
+    -------------------------------------------------------------------------------------------------------------------------------------
 
     -- Establish our 'main' table to store all newly-created regions after all our region-splitting:
     local split_regions = {}
@@ -1375,15 +1376,31 @@ MAJOR REQUIREMENTS:
 
       local parent_reg = parent.region -- Establish the "region" portion from the table/array for this entry/"parent".
       local parent_id = parent.region_id    
-      local parent_start = parent.region_start 
+      local parent_pos = parent.region_pos
+      local user_transients = parent.user_transients
       local split_positions = parent.split_positions
 
-      if #split_positions >= 1 then
+      if #user_transients == 1 then
 
-        local region_to_split = parent_reg -- Start with the parent_reg, of course; will mutate soon as 'parents'/'children' are split...
+        -- Still need to add this 1-TM-containing region to split_regions (for repositioning):
+        split_regions[#split_regions + 1] = {
+          parent_id = parent_id,
+          parent_pos = parent_pos, -- Notice here how we keep parent_pos the same as split_reg_pos...
+          split_region = parent_reg, -- The 'parent' here is the same as the 'child'/'split_region'.
+          split_reg_pos = parent_pos,
+          split_reg_pos_new = nil,
+          split_reg_tm = user_transients[1], -- The only TM.
+          split_reg_sp = nil
+        }
+
+      end -- Should then skip everything below and continue on to the next parent...
+
+      if #split_positions >= 1 then -- This also implies that #user_transients > 1.
+
+        local region_to_split = parent_reg -- Start with the parent_reg, of course; will mutate soon as the parent is split into 'children'...
 
         local current_split_pos_num = 0
-        local last_split = false
+        --local last_split = false
         local total_split_positions = #split_positions
 
         for _, split_position in ipairs(split_positions) do
@@ -1393,37 +1410,41 @@ MAJOR REQUIREMENTS:
           -- Get a 'snapshot' of all of the current region IDs on this one track's playlist:
           local inner_initial_region_ids = get_region_ids(playlist)
 
-          -- Make the split:
+          -- MAKE THE SPLIT:
           playlist:split_region(region_to_split, Temporal.timepos_t(split_position))
 
-          -- Now, find the *2* newly-created regions:
+          -- Now, find the *2* newly-created regions; and also get and apply TM positions collected earlier:
           local two_new_regions = {}
 
-          for poten_new_region in playlist:region_list():iter() do -- LOOP!
+          -- Paul has now confirmed to me (on the IRC) that iterating through the playlist like this should return regions
+          -- in chronological order (earliest to latest) and then by *index layer*:
+          -- Quoting him directly: "yes, playlists are arranged in temporal order, then layer order", and
+          -- "i.e. if there are two regions placed at the same position, they will (or should be) occur in layer order (reversed, bottom to top)".
+          -- Therefore, I should be able to 'catch' the two_new_regions and add their data to split_regions reliably and safely like so:
+          for poten_new_region in playlist:region_list():iter() do -- NEW REGION-CHECKING LOOP!
 
             local id_to_check = poten_new_region:to_stateful():id():to_s()
             local poten_split_reg_start = poten_new_region:position():samples()
 
             local stop_checking = false
 
-            -- TO-DO: I next need to implement a way to insert split_reg_tm here as well!
-            -- Hmm... And keep in mind for later: When MOVING/repositioning a region, split_reg_tm (and split_reg_sp) will become
-            -- inaccurate!  It makes me wonder if I should use a relative sample value instead then... Hmm...
-            --------------------------------------------------------------------------------------------------------------
-
             if not inner_initial_region_ids[id_to_check] then -- The region is NEW! -It MUST be added to at least two_new_regions...
-                                                              -- Only *first/left-side* regions should be added to split_regions, UNLESS this was the last split...
+                                                              -- Only *first/left-side* regions should be added to split_regions, UNLESS this was the last split for the original parent...
               two_new_regions[#two_new_regions + 1] = poten_new_region -- So add it to two_new_regions.
 
-              if #two_new_regions < 2 then
+              -- Establish the current TM in the user_transients associated with this parent:
+              local tm_num = current_split_pos_num + #two_new_regions - 1
+              local current_tm = user_transients[tm_num]
+
+              if #two_new_regions == 1 then
 
                 split_regions[#split_regions + 1] = {
                   parent_id = parent_id, -- Getting this ID is/was necessary in the creation of overlaps, later on.
-                  parent_pos = parent_start,
+                  parent_pos = parent_pos,
                   split_region = poten_new_region,
                   split_reg_pos = poten_split_reg_start, -- Included for sorting, momentarily...
                   split_reg_pos_new = nil, -- We'll mutate this later to the actual new position each will need.
-                  split_reg_tm = nil,
+                  split_reg_tm = current_tm,
                   split_reg_sp = nil
                 }
 
@@ -1431,15 +1452,16 @@ MAJOR REQUIREMENTS:
 
                 stop_checking = true -- No need to continue checking if the two have been identified!
 
+                -- And then do NOT add the 2nd region in two_new_regions to split_regions UNLESS it's the LAST split that's happening for this parent:
                 if current_split_pos_num == total_split_positions then -- For FINAL splits/split-positions, we MUST now include that right-side region into split_regions!!!
 
                   split_regions[#split_regions + 1] = {
                     parent_id = parent_id,
-                    parent_pos = parent_start,
+                    parent_pos = parent_pos,
                     split_region = poten_new_region,
                     split_reg_pos = poten_split_reg_start,
                     split_reg_pos_new = nil,
-                    split_reg_tm = nil,
+                    split_reg_tm = current_tm,
                     split_reg_sp = nil
                   }
 
@@ -1455,16 +1477,16 @@ MAJOR REQUIREMENTS:
 
           end
 
-          -- Now sort the two_new_regions from earliest to latest, just to make sure the next region_to_split will be correct:
-          table.sort(two_new_regions, function(a, b)
-            return a:position():samples() < b:position():samples()
-          end)
+          --if #two_new_regions ~= 2 then
+            --error("Expected exactly 2 newly-created regions after split!")
+          --end
 
-          region_to_split = two_new_regions[2] -- The one to split next should always be the 2nd (later) entry. ???? -------------------------
+          -- Establish the NEXT region to split:
+          region_to_split = two_new_regions[2] -- The one to split next should *always* be the 2nd (latter) entry.
 
         end
 
-      end -- Skip regions with no SPs.
+      end -- Skip regions with no split positions.
 
     end
  
@@ -1480,7 +1502,7 @@ MAJOR REQUIREMENTS:
   
     end)
 
-    if debug_pause and debug_pause_popup("SAC: Split Regions") then return end
+    if debug_pause and debug_pause_popup("SAC: Split & Establish Split Regions") then return end
 
     --------------------------------------------------------------------------------------------------------------------------
     -------------------------------------------------- APPLY SYNC POSITIONS --------------------------------------------------
@@ -1493,17 +1515,15 @@ MAJOR REQUIREMENTS:
 
       local split_region = split_entry.split_region
       local split_reg_pos = split_entry.split_reg_pos
-
-      local user_transients, ardour_transients = differentiate_transients(split_region)      
-      local transient = user_transients[1] -- Should only be x1 TM at this point; again, represented as an absolute sample position.
+      local split_reg_tm = split_entry.split_reg_tm
 
       -- Get us the discrepency/distance (in samples) to the nearest marker (-before or after is irrelevant right now).
       -- get_discrepancy returns "discrepancy", which can be - or +: negative means the TM is early; positive means it's late.
       -- Multiply by misalign_frac to give us the appropriate, user-defined sample-distance the SP needs to be from the TM:
-      local tm_to_sp_samp = get_discrepancy(transient) * misalign_frac
+      local tm_to_sp_samp = get_discrepancy(split_reg_tm) * misalign_frac
       local tm_to_sp_samp_round = round_samples(tm_to_sp_samp) -- Need to round this to the nearest sample before feeding into set_sync_position(). 
 
-      local potential_sync_pos = transient - tm_to_sp_samp_round -- Subtract here, confirmed.
+      local potential_sync_pos = split_reg_tm - tm_to_sp_samp_round -- Subtract here, confirmed.
 
        -- Now check the potential_sync_pos against min_before_sp_samp_round to keep any created SP 'well away' from a starting/left-side edge:
       if potential_sync_pos - min_before_sp_samp_round < split_reg_pos then
@@ -1514,7 +1534,7 @@ MAJOR REQUIREMENTS:
         local split_region_start = split_region:start():samples()
         local split_region_length = split_region:length():samples()
     
-        -- Make sure there is enough waveform to extend backwards/left: ---------------------- If not, then what? -Keep track of this?
+        -- Make sure there is enough space to extend backwards/left: ---------------------- If not, then what? -Keep track of this?
         if split_reg_pos >= start_extension_needed and split_region_start >= start_extension_needed then
     
           split_region:trim_to (
@@ -1553,10 +1573,13 @@ MAJOR REQUIREMENTS:
     for _, split_entry in ipairs(split_regions) do
 
       local split_region = split_entry.split_region
-      local split_reg_pos = split_entry.split_reg_pos
+      --local split_reg_pos = split_entry.split_reg_pos
       local split_reg_sp = split_entry.split_reg_sp
       local discrepancy = get_discrepancy(split_reg_sp)
-      local split_reg_pos_new = split_reg_pos - discrepancy -- *Subtract* here, yes.
+      --local split_reg_pos_new = split_reg_pos - discrepancy -- *Subtract* here, yes.
+
+      local current_region_pos = split_region:position():samples() -- Get the CUURENT position, since it was moved earlier, potentially. --------------------
+      local split_reg_pos_new = current_region_pos - discrepancy -- *Subtract* here, yes.
 
       -- Store the calculated position in this particular entry:
       split_entry.split_reg_pos_new = split_reg_pos_new
@@ -1716,7 +1739,7 @@ MAJOR REQUIREMENTS:
     ------------------------------------------------------------------------------------------------------------------------
 
     -- Flip all 'time domains' to BeatTime!  For now, this will be the 'standard' with this script...
-
+--[[
     for _, split_entry in ipairs(split_regions) do
 
       local split_region = split_entry.split_region
@@ -1725,7 +1748,7 @@ MAJOR REQUIREMENTS:
     end
 
     if debug_pause and debug_pause_popup("SAC: Adjust Time Domain") then return end
-
+--]]
   end
 
   ------------------------------------------------------------------------------------------------------------------------------------------
