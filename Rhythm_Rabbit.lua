@@ -1289,113 +1289,175 @@ MAJOR REQUIREMENTS:
       end
     end
 
-    -- FUNCTION(S): -Move to the top, maybe? ----------------------------- Or only used here???
-    local function get_region_ids(playlist)
+    if debug_pause and debug_pause_popup("SAC: Initial Setup") then return end
 
-      local region_ids = {}
+    --------------------------------------------------------------------------------------------------------------------------------
+    -------------------------------------------------- ESTABLISH 'PARENT' REGIONS --------------------------------------------------
+    --------------------------------------------------------------------------------------------------------------------------------
 
-      for region in playlist:region_list():iter() do
-          local id = region:to_stateful():id():to_s()
-          region_ids[id] = true
-      end
+    -- Going to first establish a "parents" table to conveniently package relevant
+    -- info, and thus ditch relying on the current selection entirely:
+    local parents = {}
 
-      return region_ids
-    end
+    for parent in sel.regions:regionlist():iter() do
 
-    -- According to a quick test, using a region ID to identify a region will ONLY be valid BEFORE splitting it up.
-    -- In other words, as soon as a region is split, BOTH new regions get completely new IDs, so...
-    -- Going to first establish an initial_selection table to ditch relying on the current selection entirely:
-    local initial_selection = {}
+      local parent_id = parent:to_stateful():id():to_s()
+      local parent_pl = parent:playlist()
 
-    -- Now we will include ONLY the regions in the selection that have *at least one TM* (-those we can reposition/adjust later):
-    for region in sel.regions:regionlist():iter() do
-
-      local region_id = region:to_stateful():id():to_s()
-      local region_pos = region:position():samples()
-      local region_length = region:length():samples()
-      local region_end = region_pos + region_length
+      local parent_pos = parent:position():samples()
+      local parent_len = parent:length():samples()
+      local parent_start = parent:start():samples()
+      local parent_end = parent_start + parent_len -- The 'invisible' (i.e. 'start sample distance') + visible length.
 
       local user_transients = {}
       local split_positions = {}
 
-      if region:has_transients() then -- Skip regions with no TMs whatsoever...
+      if parent:has_transients() then -- We simply won't clone regions that originally had no TMs...
     
-        -- Call differentiate_transients ONCE for this original region:
-        user_transients = differentiate_transients(region) -- Don't need or care about any returned ardour_transients, btw.
-    
-        if #user_transients > 1 then -- Avoid any split logic if there's only one transient!
-    
-          -- Gather ALL split-positions:
-          for i, transient in ipairs(user_transients) do
-    
-            if i > 1 then -- Ignore the first (earliest) TM, as we'll
-    
-              -- We'll create a split position before each TM at the exact, relative place; we'll adjust to needed 'trim' later on:
-              local split_position = transient - protect_before_tm_samp_round - crossfade_samp_round
-              table.insert(split_positions, split_position)
-    
-            end
-    
-          end
-    
-        end
+        -- Call differentiate_transients ONCE for this original parent region:
+        user_transients = differentiate_transients(parent) -- Don't need or care about any returned ardour_transients, btw.
 
-        initial_selection[#initial_selection + 1] = {
-          region = region,
-          region_id = region_id,
-          region_pos = region_pos,
-          region_end = region_end,
-          user_transients = user_transients, -- Saving NOW, so we will NOT have to invoke differentiate_transients again during SP creation, which *may* have been causing crashing...
-          split_positions = split_positions
+        parents[#parents + 1] = {
+          parent_reg = parent,
+          parent_id = parent_id,
+          parent_pl = parent_pl,
+          parent_pos = parent_pos,
+          parent_len = parent_len,
+          parent_start = parent_start,
+          parent_end = parent_end,
+          user_transients = user_transients
         }
     
       end
 
     end
 
-    -- Now sort initial_selection from earliest to latest regions (for 'visual convenience' only(?), really):
-    table.sort(initial_selection, function(a, b)
-      return a.region_pos < b.region_pos
+    -- Now ensure that parents are sorted from earliest to latest:
+    table.sort(parents, function(a, b)
+      return a.parent_pos < b.parent_pos
     end)
 
-    if debug_pause and debug_pause_popup("SAC: Initial Setup") then return end
+    if debug_pause and debug_pause_popup("SAC: Establish Parent Regions") then return end
 
-    -------------------------------------------------------------------------------------------------------------------------------------
-    -------------------------------------------------- SPLIT & ESTABLISH SPLIT REGIONS --------------------------------------------------
-    -------------------------------------------------------------------------------------------------------------------------------------
+    -------------------------------------------------------------------------------------------------------------------------------
+    -------------------------------------------------- ESTABLISH 'CHILD' REGIONS --------------------------------------------------
+    -------------------------------------------------------------------------------------------------------------------------------
 
-    -- Establish our 'main' table to store all newly-created regions after all our region-splitting:
-    local split_regions = {}
+    -- This script will clone new "child" regions into existence soon.  But first we need to
+    -- collect and carefully manipulate all the relevant info for each...
 
-    -- Take basically a 'before snapshot' of initial regions upon the current playlist: ------------ But this is a PROBLEM if I'm eventually going to accept regions across multiple tracks/playlists!
-    local playlist = initial_selection[1].region:playlist() -- For now, we just need one region from this playlist (-all should be on the same playlist!).
-    local initial_region_ids = get_region_ids(playlist)
+    --[[----- COMMENTS ON AN ALTERNATIVE I'VE NOW ABANDONED: -----
+            Now, why are we not using split_regions() over and over again upon *existing*, *live* regions?
+        Well, I tried that approach for about a week, and Ardour kept crashing on me, with macOS reporting:
+        "Assertion failed: (pos >= psamples), function read_at, file audioregion.cc, line 697."...
+        With my current level of skill/knowledge, I could not pinpoint exactly where or why it was failing
+        in this way.  But I suspect it had something to do with just manipulating *live* (i.e. existing-on-
+        a-current-playlist) regions. -Just too many operations done too fast upon 'living' regions likely meant
+        a higher likelihood of mismatch between where one processing thread(?) expected a region to be, and
+        where it now actually was.
+            Anyway, the 'solution' should be to instead simply erase the original 'parent' regions, and clone new
+        'children' into existence. -The new clones can be fully manipulated *before* being added to the actual
+        playlist... -And doing so was incredbily crash-proof when it came to AudioClipboard doing the same thing
+        for its Paste logic.
+            As much as it bothers me that I have to now re-write this logic, it is what it is... :/
+    --]]
 
-    -- Begin processing the *initial, un-split* regions... ----------------------------------------------------------------------
-    for _, parent in ipairs(initial_selection) do
+    -- This "children" table will contain all the regions we'll clone afterwards.
+    -- I'm going to try to carefully calculate ALL data necessary for adequate cloning...
+    -- Good luck to me... -___-
+    local children = {}
 
-      local parent_reg = parent.region -- Establish the "region" portion from the table/array for this entry/"parent".
-      local parent_id = parent.region_id    
-      local parent_pos = parent.region_pos
+    for _, parent in ipairs(parents) do
+
+      local parent_reg = parent.parent_reg -- Establish the "region" portion from the table/array for this entry/"parent".
+      local parent_id = parent.parent_id
+      local parent_pl = parent.parent_pl
+
+      local parent_pos = parent.parent_pos
+      local parent_len = parent.parent_len
+      local parent_start = parent.parent_start
+      local parent_end = parent.parent_end
+
       local user_transients = parent.user_transients
-      local split_positions = parent.split_positions
 
-      if #user_transients == 1 then
+      if #user_transients == 1 then -- Still need to add this 1-TM-containing region to children (for *cloning* as well (for simplicity/consistency)):
 
-        -- Still need to add this 1-TM-containing region to split_regions (for repositioning):
-        split_regions[#split_regions + 1] = {
+        local child_pos_orig = parent_pos
+        local child_len_orig = parent_len
+        local child_start_orig = parent_start
+        local child_end_orig = parent_end
+
+        local child_pos_new = parent_pos -- Will mutate shortly if necessary...
+        local child_len_new = parent_len
+        local child_start_new = parent_start
+        local child_end_new = parent_end
+
+        local tm_absol_samp_pos = user_transients[1] -- Absolute sample position of the (one) TM.
+        local tm_to_gl_samp = get_discrepancy(tm_absol_samp_pos) -- Get samp dist from the TM to the nearest grid line.
+
+        local tm_to_sp_samp = tm_to_gl_samp * misalign_frac -- Apply the user-defined misalignment amount.
+        local tm_to_sp_samp_round = round_samples(tm_to_sp_samp) -- Round to a whole samp amount.
+
+        local sp_to_gl_samp = tm_to_gl_samp - tm_to_sp_samp_round ----------------------------
+        child_pos_new = child_pos_orig - sp_to_gl_samp -- Mutate to clarify new position! ------- -Subtract? -Add?!?! ------------------
+
+        local safe_pos = tm_absol_samp_pos - tm_to_sp_samp_round - min_before_sp_samp_round -- Establish the MINIMUM 'safe' position required for ultimately applying the SP.
+        local safe_to_operate_on = true
+
+        if safe_pos < child_pos_orig then -- Have to extend the left-side of the region!
+
+          -- Calculate how much extra length (in samples) we need to extend the start/left-side of the region by:
+          local start_extension_needed = child_pos_orig - safe_pos
+      
+          -- Make sure there is enough space (-on the timeline AND in the region's waveform-) to extend backwards/left:
+          if child_pos_orig >= start_extension_needed and child_start_orig >= start_extension_needed then
+
+            child_pos_new = child_pos_orig - start_extension_needed - sp_to_gl_samp ------------ Again, subtract here???
+            child_len_new = child_len_orig + start_extension_needed
+            child_start_new = child_start_orig - start_extension_needed
+            child_end_new = child_end_orig -- No need to manipulate this.
+
+          else
+            safe_to_operate_on = false -- Keep track of unsafe ones! ----------- Should skip these later, and add something in a popup! --------------
+          end
+
+        end
+
+        local child_tm_orig = tm_absol_samp_pos - child_pos_orig + child_start_orig -- RELATIVE TO the 'zero start' position!
+        local child_sp_orig = child_tm_orig - tm_to_sp_samp_round ---------------- Subtract here?!?!!!??!?? --------------
+
+        local child_tm_new = tm_absol_samp_pos - child_pos_new + child_start_new -- RELATIVE TO the 'zero start' position!
+        local child_sp_new = child_tm_new - tm_to_sp_samp_round ---------------- Subtract here?!?!!!??!?? --------------
+
+        children[#children + 1] = {
           parent_id = parent_id,
-          parent_pos = parent_pos, -- Notice here how we keep parent_pos the same as split_reg_pos...
-          split_region = parent_reg, -- The 'parent' here is the same as the 'child'/'split_region'.
-          split_reg_pos = parent_pos,
-          split_reg_pos_new = nil,
-          split_reg_tm = user_transients[1], -- The only TM.
-          split_reg_sp = nil
+          parent_pl = parent_pl, -- Current playlist of the parent.
+          parent_pos = parent_pos, -- Still needed for sorting later? ---------------------------
+          child_reg = parent_reg,
+          child_id = nil, -- Will determine after cloning; still want to clone and manipulate a new region; -don't want to risk crashing...
+          child_pos_orig = child_pos_orig,
+          child_len_orig = parent_len,
+          child_start_orig = parent_start,
+          child_end_orig = parent_end,
+          child_pos_new = child_pos_new,
+          child_len_new = child_len_new,
+          child_start_new = child_start_new,
+          child_end_new = child_end_new,
+          child_tm_orig = child_tm_orig, -- A sample distance now relative to the *furthest-left* edge of the region!
+          child_sp_orig = child_sp_orig, -- Same... -----------------------
+          child_tm_new = child_tm_new, -- Same...
+          child_sp_new = child_sp_new, -- Same.
+          misalign_frac = misalign_frac,
+          safe_to_operate_on = safe_to_operate_on
         }
 
-      end -- Should then skip everything below and continue on to the next parent...
+      elseif #user_transients > 1 then -- Being explicit!
 
-      if #split_positions >= 1 then -- This also implies that #user_transients > 1.
+
+
+
+
+
 
         local region_to_split = parent_reg -- Start with the parent_reg, of course; will mutate soon as the parent is split into 'children'...
 
@@ -1486,7 +1548,7 @@ MAJOR REQUIREMENTS:
 
         end
 
-      end -- Skip regions with no split positions.
+      end
 
     end
  
@@ -1503,6 +1565,37 @@ MAJOR REQUIREMENTS:
     end)
 
     if debug_pause and debug_pause_popup("SAC: Split & Establish Split Regions") then return end
+
+
+
+
+
+
+    ----------------------------------------------------------------------------------------------------------------
+    -- Won't even need to do this I don't think:
+    -- Take basically a 'before snapshot' of initial regions upon the current playlist: ------------ But this is a PROBLEM if I'm eventually going to accept regions across multiple tracks/playlists!
+    local playlist = parents[1].region:playlist() -- For now, we just need one region from this playlist (-all should be on the same playlist!).
+    local initial_region_ids = get_region_ids(playlist)
+
+
+    -- Should just incorporate this into the script; don't use as this function:
+    local function get_region_ids(playlist)
+
+      local region_ids = {}
+
+      for region in playlist:region_list():iter() do
+          local id = region:to_stateful():id():to_s()
+          region_ids[id] = true
+      end
+
+      return region_ids
+    end
+
+    ----------------------------------------------------------------------------------------------------------------
+
+
+
+
 
     --------------------------------------------------------------------------------------------------------------------------
     -------------------------------------------------- APPLY SYNC POSITIONS --------------------------------------------------
