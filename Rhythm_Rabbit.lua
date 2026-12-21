@@ -10,83 +10,95 @@ ardour {
 
 function factory () return function ()
 
---[[
-MAJOR REQUIREMENTS:
+  --------------------------------------------------------------------
+  ------------------------- Initial Comments -------------------------
+  --------------------------------------------------------------------
 
-1. Get superclock_at and grid() bindings (-and maybe more?) available to 'optimized'/regular builds of Ardour.
-2. Get Transient Markers to SAVE after quitting and reopening a session.
-3. Get Sync Positions to respect tempo changes (static/ramps/etc.).
-4. ?
+  --[[
 
-]]
+  MAJOR REQUIREMENTS:
 
-  -----------------------------------------------------------
-  -----------------------------------------------------------
-  -------------- Define User/Default Settings ---------------
-  -----------------------------------------------------------
-  -----------------------------------------------------------
+  1. Get superclock_at and grid() bindings (-and maybe more?) available to 'optimized'/regular builds of Ardour.
+  2. Get Transient Markers to SAVE after quitting and reopening a session. -> Fixed by Robin! :)
+  3. Get Sync Positions to respect tempo changes (static/ramps/etc.).
+  4. ?
 
-  local sample_rate = Session:nominal_sample_rate()
+  ]]
 
-  local function round_samples(value)
-    return value >= 0
-        and math.floor(value + 0.5)
-        or math.ceil(value - 0.5)
-  end
+  --------------------------------------------------------------------------------
+  ------------------------- Define User/Default Settings -------------------------
+  --------------------------------------------------------------------------------
 
   -- This list here should ultimately contain ALL user-definable values/defaults/settings (-for easiest access):
 
   -- 'Analyze Transients'-related:
   local near_perf_match_thresh_ms = 0.23 -- A value in ms(!); rounds to 10 samples @ 44100 SR, and 11 samples @ 48000; -too little? -too much? Hmm...
-  local near_perf_match_thresh_samp = (near_perf_match_thresh_ms / 1000) * sample_rate
-  -- Need to now round it to the nearest sample for later use:
-  local near_perf_match_thresh_samp_round = round_samples(near_perf_match_thresh_samp)
 
   -- Mark Transients related:
   -- Establish a length of time where if a detected trans. marker is this close to an existing one, we won't create one there.  
-  -- Also, note that we later convert this to samples and utilize "ignore_thresh_samp" instead:
   local ignore_thresh_ms = 50 -- Value in ms. -50ms too low? Hmm...
-  local ignore_thresh_samp -- Same value but in samples; will be mutated and used later.
 
   -- Split into Regions related:
   -- The default amount of time to preserve *before* each TM during spliting and 'crossfade' operations:
   local protect_before_tm_ms = 3 -- Value in ms.
-  local protect_before_tm_samp = (protect_before_tm_ms / 1000) * sample_rate -- Establishing now to check against worst_trans_lag during Split, Align, & Cross...
-  local protect_before_tm_samp_round = round_samples(protect_before_tm_samp)
 
-  -- *Similar* to protect_before_tm_ms, this will ensure a certain amount of time from the *start* of a region to the onset of a SP.
-  -- This effectively replaces an arbitrary 100 samples I was using initially:
+  -- *Similar* to protect_before_tm_ms, this will ensure a certain amount of time from the beginning of a region to the onset of its SP:
   local min_before_sp_ms = 5 -- Setting at 1/2 the current crossfade default; feel free to change.
-  local min_before_sp_samp = (min_before_sp_ms / 1000) * sample_rate
-  local min_before_sp_samp_round = round_samples(min_before_sp_samp)
 
   -- This is the amount of time beyond the next region's SP the script gives to a region's *end*.  So, you'll never immediately hear this audio,
   -- but what it does do is, after a 'Split, Align, & Crossfade' operation, tailor the split regions into a much more convenient
   -- setup. -I.E., every earlier region is guaranteed to extend beyond the next region's SP, so when you're manually tweaking
   -- overlap 'crossfades', you never really have to worry about extending/altering the length of the earlier region:
   local earlier_reg_extra_after_sp_ms = 100 -- 1/10 of a second.
-  local earlier_reg_extra_after_sp_samp = (earlier_reg_extra_after_sp_ms / 1000) * sample_rate
-  local earlier_reg_extra_after_sp_samp_round = round_samples(earlier_reg_extra_after_sp_samp)
 
   -- 'Granular Alignment'-related:
-  -- The default percentage used for the "off-ness" value.
-  local misalign_percent = 10 -- -250 to +250 acceptable.
-  local misalign_frac = misalign_percent / 100 -- Will mutate later if necessary; max. range = -2.50 to +2.50. ----------- Not really needed up here (-not yet at least).
+  -- The default percentage used for the "off-ness" value:
+  local misalign_percent = 10 -- (-An arbitrary -250 to +250 is the 'acceptable range'.)
 
   -- Fade/Crossfade related:
-  -- ms amount to overlap and cross-fade regions by:
+  -- ms amount to overlap and 'cross-fade' regions by:
   local crossfade_ms = 10 -- Value in ms.
-  local crossfade_samp = (crossfade_ms / 1000) * sample_rate -- Establishing now to check against worst_trans_lag during Split, Align, & Cross...
-  local crossfade_samp_round = round_samples(crossfade_samp)
+
   -- Either: FadeLinear, FadeConstantPower, FadeSymmetric, FadeSlow, or FadeFast.
   -- -Probably don't include alternatives as dd-menu items? Hmm... -------------------------
   --local fade_shape_same_audio = "FadeLinear"
   --local fade_shape_diff_audio = "FadeConstantPower"
-  -- Other:
 
-  ----------------------------------------------------------------------------
-  -------------- Initial Checks and Establish Global Functions ---------------
-  ----------------------------------------------------------------------------
+  --------------------------------------------------------------------------------------------------
+  ------------------------- Convert User/Default Settings To Usable Values -------------------------
+  --------------------------------------------------------------------------------------------------
+
+  local sample_rate = Session:nominal_sample_rate()
+
+  local function round_samples(value) -- A function to ensure that sample values are whole numbers.
+    return value >= 0
+        and math.floor(value + 0.5)
+        or math.ceil(value - 0.5)
+  end
+
+  local near_perf_match_thresh_samp = (near_perf_match_thresh_ms / 1000) * sample_rate
+  local near_perf_match_thresh_samp_round = round_samples(near_perf_match_thresh_samp)
+
+  local ignore_thresh_samp = (ignore_thresh_ms / 1000) * sample_rate
+  local ignore_thresh_samp_round = round_samples(ignore_thresh_samp)
+
+  local protect_before_tm_samp = (protect_before_tm_ms / 1000) * sample_rate -- Establishing now to check against worst_trans_lag during Split, Align, & Cross...
+  local protect_before_tm_samp_round = round_samples(protect_before_tm_samp)
+
+  local min_before_sp_samp = (min_before_sp_ms / 1000) * sample_rate
+  local min_before_sp_samp_round = round_samples(min_before_sp_samp)
+
+  local earlier_reg_extra_after_sp_samp = (earlier_reg_extra_after_sp_ms / 1000) * sample_rate
+  local earlier_reg_extra_after_sp_samp_round = round_samples(earlier_reg_extra_after_sp_samp)
+
+  local misalign_frac = misalign_percent / 100 -- Will mutate later if necessary; max. range = -2.50 to +2.50. ----------- Not really needed up here (-not yet at least).
+
+  local crossfade_samp = (crossfade_ms / 1000) * sample_rate -- Establishing now to check against worst_trans_lag during Split, Align, & Cross...
+  local crossfade_samp_round = round_samples(crossfade_samp)
+
+  ------------------------------------------------------------------
+  ------------------------- Initial Checks -------------------------
+  ------------------------------------------------------------------
 
   -- Set to true to enable certain pauses between processing "steps":
   local debug_pause = false
@@ -135,6 +147,10 @@ MAJOR REQUIREMENTS:
       return
     end
   end
+
+  ------------------------------------------------------------------------------
+  ------------------------- Establish Global Functions -------------------------
+  ------------------------------------------------------------------------------
 
   local function differentiate_transients(region)
 
@@ -708,6 +724,7 @@ MAJOR REQUIREMENTS:
 
     -- Now convert the desired ignore_thresh_ms to samples:
     ignore_thresh_samp = (ignore_thresh_ms / 1000) * sample_rate -- Convert to samples given the current project's SR.
+    ignore_thresh_samp_round = round_samples(ignore_thresh_samp) -- Not strictly necessary I don't think(?); using for consistency/safety.
 
     if erasure_choice == "add_to" or erasure_choice == "preserve" then
 
@@ -724,8 +741,8 @@ MAJOR REQUIREMENTS:
           for _, proposed_transient in ipairs(ardour_transients) do
 
             -- These define the 'safe space' around the current, proposed/detected transient location:
-            local prop_trans_space_before = proposed_transient - ignore_thresh_samp
-            local prop_trans_space_after = proposed_transient + ignore_thresh_samp
+            local prop_trans_space_before = proposed_transient - ignore_thresh_samp_round
+            local prop_trans_space_after = proposed_transient + ignore_thresh_samp_round
 
             local safe = false
 
@@ -800,7 +817,7 @@ MAJOR REQUIREMENTS:
         for proposed_transient in transients:iter() do
 
           local safe = false
-          local prev_trans_mark_space_after = prev_trans_mark + ignore_thresh_samp
+          local prev_trans_mark_space_after = prev_trans_mark + ignore_thresh_samp_round
 
           if proposed_transient >= prev_trans_mark_space_after then -- New check to catch annoyingly-close, detected transients.
             safe = true
@@ -1307,6 +1324,7 @@ MAJOR REQUIREMENTS:
       local parent_pos = parent:position():samples()
       local parent_len = parent:length():samples()
       local parent_start = parent:start():samples()
+      local parent_full_start = parent_pos - parent_start
       local parent_end = parent_start + parent_len -- The 'invisible' (i.e. 'start sample distance') + visible length.
 
       local user_transients = {}
@@ -1317,16 +1335,21 @@ MAJOR REQUIREMENTS:
         -- Call differentiate_transients ONCE for this original parent region:
         user_transients = differentiate_transients(parent) -- Don't need or care about any returned ardour_transients, btw.
 
-        parents[#parents + 1] = {
-          parent_reg = parent,
-          parent_id = parent_id,
-          parent_pl = parent_pl,
-          parent_pos = parent_pos,
-          parent_len = parent_len,
-          parent_start = parent_start,
-          parent_end = parent_end,
-          user_transients = user_transients
-        }
+        if #user_transients > 1 then -- I think I'll now NOT include/clone/manipulate regions with just one TM.
+                                     -- I shouldn't ever even select a 1-TM region if I'm executing the 'SAC' logic anyway.
+          parents[#parents + 1] = {
+            parent_reg = parent,
+            parent_id = parent_id,
+            parent_pl = parent_pl,
+            parent_pos = parent_pos,
+            parent_len = parent_len,
+            parent_start = parent_start,
+            parent_full_start = parent_full_start,
+            parent_end = parent_end,
+            user_transients = user_transients
+          }
+
+        end
     
       end
 
@@ -1362,97 +1385,296 @@ MAJOR REQUIREMENTS:
             As much as it bothers me that I have to now re-write this logic, it is what it is... :/
     --]]
 
+
+    --                         -A division...       An example of the 'parent-child' relationship:
+    --                               |
+    --  Parent:  |                   v                         <-- Parent -->                                                         |
+    -- Children: |    First Child    |        Child-2       |      Child-3      |         Child-4          | Child-5 |   Last Child   |
+    -- Waveform: [----------TM-------|-TM-------------------|-TM----------------|-TM-----------------------|-TM------|-TM-------------]
+    --                    ^ Notice here how we do not 'split' (/separate) in front of a *First Child's* TM.
+
+
     -- This "children" table will contain all the regions we'll clone afterwards.
-    -- I'm going to try to carefully calculate ALL data necessary for adequate cloning...
+    -- I'm going to try to carefully calculate (and mutate) ALL data necessary for adequate cloning...
     -- Good luck to me... -___-
     local children = {}
 
     for _, parent in ipairs(parents) do
 
-      local parent_reg = parent.parent_reg -- Establish the "region" portion from the table/array for this entry/"parent".
+      -- Establish various parent region attributes:
+      local parent_reg = parent.parent_reg
       local parent_id = parent.parent_id
       local parent_pl = parent.parent_pl
 
       local parent_pos = parent.parent_pos
       local parent_len = parent.parent_len
       local parent_start = parent.parent_start
+      local parent_full_start = parent.parent_full_start
       local parent_end = parent.parent_end
 
-      local user_transients = parent.user_transients
+      local user_transients = parent.user_transients -- Should now be *2* TMs minimum!
+      local user_trans_total = #user_transients -- Establish total # of TMs.
 
-      if #user_transients == 1 then -- Still need to add this 1-TM-containing region to children (for *cloning* as well (for simplicity/consistency)):
+      -- Establish the variables for interacting with the previous child processed...
+      -- The only thing subject to change for a *previous* child is its prev_child_len_new (length).
+      -- But other data points are needed to calculate stuff for the current/next child region: -----------------------------
+      local prev_child_reg = nil
+      local prev_child_id = nil
 
-        local child_pos_orig = parent_pos
-        local child_len_orig = parent_len
-        local child_start_orig = parent_start
-        local child_end_orig = parent_end
+      local prev_child_pos_orig = nil -- Erase whichever here ^v are not needed for adjacent/next-child processing! ------------------
+      local prev_child_len_orig = nil
+      local prev_child_start_orig = nil
+      local prev_child_end_orig = nil
+      local prev_child_pos_new = nil
+      local prev_child_len_new = nil
+      local prev_child_start_new = nil
+      local prev_child_end_new = nil
 
-        local child_pos_new = parent_pos -- Will mutate shortly if necessary...
-        local child_len_new = parent_len
-        local child_start_new = parent_start
-        local child_end_new = parent_end
+      local prev_child_tm_orig = nil
+      local prev_child_sp_orig = nil
+      local prev_child_tm_new = nil
+      local prev_child_sp_new = nil
 
-        local tm_absol_samp_pos = user_transients[1] -- Absolute sample position of the (one) TM.
-        local tm_to_gl_samp = get_discrepancy(tm_absol_samp_pos) -- Get samp dist from the TM to the nearest grid line.
+      local prev_safe_to_operate_on = nil
+      local prev_tm_absol_samp_pos = nil
 
-        local tm_to_sp_samp = tm_to_gl_samp * misalign_frac -- Apply the user-defined misalignment amount.
-        local tm_to_sp_samp_round = round_samples(tm_to_sp_samp) -- Round to a whole samp amount.
+      for _, transient in user_transients do -- There will be *one child per TM*, so we can start a loop based on user_transients...
 
-        local sp_to_gl_samp = tm_to_gl_samp - tm_to_sp_samp_round ----------------------------
-        child_pos_new = child_pos_orig - sp_to_gl_samp -- Mutate to clarify new position! ------- -Subtract? -Add?!?! ------------------
+        --------------------------------------------------------------------------------------------------------------------
+        -------------------------------------------------- FIRST CHILDREN --------------------------------------------------
+        --------------------------------------------------------------------------------------------------------------------
 
-        local safe_pos = tm_absol_samp_pos - tm_to_sp_samp_round - min_before_sp_samp_round -- Establish the MINIMUM 'safe' position required for ultimately applying the SP.
-        local safe_to_operate_on = true
+        -- A first child will have its position and 'start' established based on the parent's.
 
-        if safe_pos < child_pos_orig then -- Have to extend the left-side of the region!
+        if user_transients[1] then -- Unique handling for 'first children'; ignore any previous child.
 
-          -- Calculate how much extra length (in samples) we need to extend the start/left-side of the region by:
-          local start_extension_needed = child_pos_orig - safe_pos
-      
-          -- Make sure there is enough space (-on the timeline AND in the region's waveform-) to extend backwards/left:
-          if child_pos_orig >= start_extension_needed and child_start_orig >= start_extension_needed then
+          local tm_absol_samp_pos = transient -- I wonder if I should include this in the children table... Hmm... ----------------------
 
+          local child_pos_orig = parent_pos -- Keep.
+          local child_len_orig = nil -- Will determine when we get to the next child...
+          local child_start_orig = parent_start -- Keep.
+          local child_end_orig = nil -- Will determine when we get to the next child...
+  
+          local child_pos_new = parent_pos -- Will mutate shortly, if necessary...
+          local child_len_new = nil  -- Will determine when we get to the next child...
+          local child_start_new = parent_start -- Will mutate shortly, if necessary...
+          local child_end_new = nil -- Will determine when we get to the next child...
+
+          local tm_to_gl_samp = get_discrepancy(tm_absol_samp_pos) -- Returns the samp dist from TM to the nearest grid line (GL); negative means the TM is ahead.
+          local tm_to_sp_samp = tm_to_gl_samp * misalign_frac -- Multiply by the user-defined 'misalignment' amount.
+          local tm_to_sp_samp_round = round_samples(tm_to_sp_samp) -- Round it to the nearest whole sample.
+          local sp_to_gl_samp = tm_to_gl_samp - tm_to_sp_samp_round ----------------------------
+
+          -- Now mutate to clarify the actual, new position we'll use during cloning:
+          child_pos_new = child_pos_orig - sp_to_gl_samp -- -Subtract? -Add?!?! ----------------------------------- CHECK!
+  
+          local safe_pos = tm_absol_samp_pos - tm_to_sp_samp_round - min_before_sp_samp_round -- Establish the MINIMUM 'safe' position required for ultimately applying the SP.
+          local safe_to_operate_on = true
+          
+          if safe_pos < child_pos_orig then -- Have to extend the left-side of the region!
+
+            -- Calculate how much extra length (in samples) we need to extend the start/left-side of the region by:
+            local start_extension_needed = child_pos_orig - safe_pos
+        
+            -- Make sure there is enough space (-on the timeline AND in the region's waveform-) to extend backwards/left:
+            if child_pos_orig >= start_extension_needed and child_start_orig >= start_extension_needed then
+  
+              child_pos_new = child_pos_orig - start_extension_needed - sp_to_gl_samp ------------ Again, subtract here???
+              --child_len_new = child_len_orig + start_extension_needed
+              child_start_new = child_start_orig - start_extension_needed
+              child_end_new = child_end_orig -- No need to manipulate this (-here/yet).
+  
+            else
+              safe_to_operate_on = false -- Keep track of unsafe ones! ----------- Should skip these later, and add something in a popup! --------------
+            end
+  
+          end
+
+          local child_tm_orig = tm_absol_samp_pos - child_pos_orig + child_start_orig -- RELATIVE TO the 'zero-start' position!
+          local child_sp_orig = child_tm_orig - tm_to_sp_samp_round ---------------- Subtract here?!?!!!??!?? --------------
+  
+          local child_tm_new = tm_absol_samp_pos - child_pos_new + child_start_new -- RELATIVE TO the 'zero-start' position!
+          local child_sp_new = child_tm_new - tm_to_sp_samp_round ---------------- Subtract here?!?!!!??!?? --------------
+  
+          children[#children + 1] = {
+            parent_id = parent_id,
+            parent_pl = parent_pl, -- Current playlist of the parent.
+            parent_pos = parent_pos, -- Still needed for sorting later? ---------------------------
+
+            child_reg = nil, -- The exact 'region' object; will determine after cloning...
+            child_id = nil, -- Same.
+
+            child_pos_orig = child_pos_orig,
+            child_len_orig = nil, -- Will determine with next child...
+            child_start_orig = child_start_orig,
+            child_end_orig = nil, -- Same.
+            child_pos_new = child_pos_new,
+            child_len_new = nil, -- Same.
+            child_start_new = child_start_new,
+            child_end_new = nil, -- Same.
+            -- Samp distances relative to the *furthest-left* edge of the region: (! ! !)
+            child_tm_orig = child_tm_orig, -- Not really necessary now, but maybe later if the user moves a TM and this is detected? -------------------
+            child_sp_orig = child_sp_orig, -- Same.
+            child_tm_new = child_tm_new, -- Same.
+            child_sp_new = child_sp_new, -- Same.
+
+            misalign_frac = misalign_frac,
+            safe_to_operate_on = safe_to_operate_on
+          }
+
+          -- Now, establish this child as the PREVIOUS CHILD PROCESSED(!):
+          prev_child_reg = parent_reg
+          prev_child_id = nil
+
+          prev_child_pos_orig = child_pos_orig
+          prev_child_len_orig = child_len_orig
+          prev_child_start_orig = child_start_orig
+          prev_child_end_orig = child_end_orig
+          prev_child_pos_new = child_pos_new
+          prev_child_len_new = child_len_new
+          prev_child_start_new = child_start_new
+          prev_child_end_new = child_end_new
+
+          prev_child_tm_orig = child_tm_orig -- Again, relative to fully-extended-left starts of the region...
+          prev_child_sp_orig = child_sp_orig
+          prev_child_tm_new = child_tm_new
+          prev_child_sp_new = child_sp_new
+
+          prev_safe_to_operate_on = safe_to_operate_on
+          prev_tm_absol_samp_pos = tm_absol_samp_pos
+
+        ---------------------------------------------------------------------------------------------------------------------
+        -------------------------------------------------- MIDDLE CHILDREN --------------------------------------------------
+        ---------------------------------------------------------------------------------------------------------------------
+
+        -- A middle child will have *both* of its ends adjusted according to what *it* requires,
+        -- as well as what its adjacent 'siblings' require of it.
+        -- We'll also adjust the end and length of the previous child.
+
+        elseif not user_transients[user_trans_total] then -- I.E. not the last child region...
+
+          local tm_absol_samp_pos = transient
+
+          local child_pos_orig = tm_absol_samp_pos - protect_before_tm_samp_round - crossfade_samp_round -- Initial estimate.
+          local child_len_orig = nil -- Will determine with the next child...
+          local child_start_orig = child_pos_orig - parent_full_start -- Initial estimate.
+          local child_end_orig = nil -- Will determine with the next child...
+  
+          local child_pos_new = nil -- Determined in a moment...
+          local child_len_new = nil
+          local child_start_new = nil
+          local child_end_new = nil
+
+          local tm_to_gl_samp = get_discrepancy(tm_absol_samp_pos)
+          local tm_to_sp_samp = tm_to_gl_samp * misalign_frac
+          local tm_to_sp_samp_round = round_samples(tm_to_sp_samp)
+          local sp_to_gl_samp = tm_to_gl_samp - tm_to_sp_samp_round
+
+          -- Now mutate to clarify the actual, new position we'll use during cloning:
+          child_pos_new = child_pos_orig - sp_to_gl_samp -- -Subtract? -Add?!?! ----------------------------------- CHECK!
+  
+          local safe_pos = tm_absol_samp_pos - tm_to_sp_samp_round - min_before_sp_samp_round -- Establish the MINIMUM 'safe' position required for ultimately applying the SP.
+          
+          -- Again, this portion just deals with extending the left-side starting position of the current child:
+          if safe_pos < child_pos_orig then -- Have to extend the left-side of the region!
+
+            -- Calculate how much extra length (in samples) we need to extend the start/left-side of the region by:
+            local start_extension_needed = child_pos_orig - safe_pos
+  
             child_pos_new = child_pos_orig - start_extension_needed - sp_to_gl_samp ------------ Again, subtract here???
             child_len_new = child_len_orig + start_extension_needed
             child_start_new = child_start_orig - start_extension_needed
-            child_end_new = child_end_orig -- No need to manipulate this.
+            child_end_new = child_end_orig -- No need to manipulate this (-here/yet).
+  
+          else -- No extension needed!
 
-          else
-            safe_to_operate_on = false -- Keep track of unsafe ones! ----------- Should skip these later, and add something in a popup! --------------
+            child_pos_new = child_pos_orig - sp_to_gl_samp ------------ Again, subtract here???
+            child_len_new = child_len_orig
+            child_start_new = child_start_orig
+            child_end_new = child_end_orig -- No need to manipulate this (-here/yet).
+
           end
+
+          local child_tm_orig = tm_absol_samp_pos - child_pos_orig + child_start_orig
+          local child_sp_orig = child_tm_orig - tm_to_sp_samp_round ---------------- Subtract here?!?!!!??!?? --------------
+  
+          local child_tm_new = tm_absol_samp_pos - child_pos_new + child_start_new
+          local child_sp_new = child_tm_new - tm_to_sp_samp_round ---------------- Subtract here?!?!!!??!?? --------------
+  
+          children[#children + 1] = {
+            parent_id = parent_id,
+            parent_pl = parent_pl, -- Current playlist of the parent.
+            parent_pos = parent_pos, -- Still needed for sorting later? ---------------------------
+
+            child_reg = nil, -- The exact 'region' object; will determine after cloning...
+            child_id = nil, -- Same.
+
+            child_pos_orig = child_pos_orig,
+            child_len_orig = parent_len,
+            child_start_orig = parent_start,
+            child_end_orig = parent_end,
+            child_pos_new = child_pos_new,
+            child_len_new = child_len_new,
+            child_start_new = child_start_new,
+            child_end_new = child_end_new,
+
+            child_tm_orig = child_tm_orig,
+            child_sp_orig = child_sp_orig,
+            child_tm_new = child_tm_new,
+            child_sp_new = child_sp_new,
+
+            misalign_frac = misalign_frac,
+            safe_to_operate_on = safe_to_operate_on
+          }
+
+
+
+
+
+
+
+
+          -- Now, establish this child as the PREVIOUS CHILD PROCESSED!:
+          prev_child_reg = parent_reg
+          prev_child_id = nil
+
+          prev_child_pos_orig = child_pos_orig
+          prev_child_len_orig = parent_len
+          prev_child_start_orig = parent_start
+          prev_child_end_orig = parent_end
+          prev_child_pos_new = child_pos_new
+          prev_child_len_new = child_len_new
+          prev_child_start_new = child_start_new
+          prev_child_end_new = child_end_new
+
+          prev_child_tm_orig = child_tm_orig
+          prev_child_sp_orig = child_sp_orig
+          prev_child_tm_new = child_tm_new
+          prev_child_sp_new = child_sp_new
+
+          prev_safe_to_operate_on = safe_to_operate_on
+          prev_tm_absol_samp_pos = prev_tm_absol_samp_pos
+
+        -------------------------------------------------------------------------------------------------------------------
+        -------------------------------------------------- LAST CHILDREN --------------------------------------------------
+        -------------------------------------------------------------------------------------------------------------------
+
+        -- A last child will have its length and end established based on the parent's.
+        -- We'll also adjust the end and length of the previous child.
+
+        else
+
+
+
+
+
+
+
+
 
         end
 
-        local child_tm_orig = tm_absol_samp_pos - child_pos_orig + child_start_orig -- RELATIVE TO the 'zero start' position!
-        local child_sp_orig = child_tm_orig - tm_to_sp_samp_round ---------------- Subtract here?!?!!!??!?? --------------
-
-        local child_tm_new = tm_absol_samp_pos - child_pos_new + child_start_new -- RELATIVE TO the 'zero start' position!
-        local child_sp_new = child_tm_new - tm_to_sp_samp_round ---------------- Subtract here?!?!!!??!?? --------------
-
-        children[#children + 1] = {
-          parent_id = parent_id,
-          parent_pl = parent_pl, -- Current playlist of the parent.
-          parent_pos = parent_pos, -- Still needed for sorting later? ---------------------------
-          child_reg = parent_reg,
-          child_id = nil, -- Will determine after cloning; still want to clone and manipulate a new region; -don't want to risk crashing...
-          child_pos_orig = child_pos_orig,
-          child_len_orig = parent_len,
-          child_start_orig = parent_start,
-          child_end_orig = parent_end,
-          child_pos_new = child_pos_new,
-          child_len_new = child_len_new,
-          child_start_new = child_start_new,
-          child_end_new = child_end_new,
-          child_tm_orig = child_tm_orig, -- A sample distance now relative to the *furthest-left* edge of the region!
-          child_sp_orig = child_sp_orig, -- Same... -----------------------
-          child_tm_new = child_tm_new, -- Same...
-          child_sp_new = child_sp_new, -- Same.
-          misalign_frac = misalign_frac,
-          safe_to_operate_on = safe_to_operate_on
-        }
-
-      elseif #user_transients > 1 then -- Being explicit!
-
+      end
 
 
 
