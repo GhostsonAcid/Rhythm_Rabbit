@@ -1321,12 +1321,13 @@ function factory () return function ()
       local parent_id = parent:to_stateful():id():to_s()
       local parent_pl = parent:playlist()
 
-      local parent_pos = parent:position():samples()
       local parent_len = parent:length():samples()
       local parent_start = parent:start():samples()
-      local parent_full_start = parent_pos - parent_start
       local parent_end = parent_start + parent_len -- The 'invisible' (i.e. 'start sample distance') + visible length.
 
+      local parent_pos = parent:position():samples()
+      local parent_full_pos = parent_pos - parent_start -- This is the absolute samp position if you simply extended the left-side out as far as possible.
+                                                        -- Could be negative, btw, e.g. if the region is near 0 on the timeline. -Shouldn't be harmful though.
       local user_transients = {}
       local split_positions = {}
 
@@ -1342,9 +1343,9 @@ function factory () return function ()
             parent_id = parent_id,
             parent_pl = parent_pl,
             parent_pos = parent_pos,
+            parent_full_pos = parent_full_pos,
             parent_len = parent_len,
             parent_start = parent_start,
-            parent_full_start = parent_full_start,
             parent_end = parent_end,
             user_transients = user_transients
           }
@@ -1393,10 +1394,7 @@ function factory () return function ()
     -- Waveform: [----------TM-------|-TM-------------------|-TM----------------|-TM-----------------------|-TM------|-TM-------------]
     --                    ^ Notice here how we do not 'split' (/separate) in front of a *First Child's* TM.
 
-
-    -- This "children" table will contain all the regions we'll clone afterwards.
-    -- I'm going to try to carefully calculate (and mutate) ALL data necessary for adequate cloning...
-    -- Good luck to me... -___-
+    -- Our main, child-data-containing table:
     local children = {}
 
     for _, parent in ipairs(parents) do
@@ -1407,9 +1405,9 @@ function factory () return function ()
       local parent_pl = parent.parent_pl
 
       local parent_pos = parent.parent_pos
+      local parent_full_pos = parent.parent_full_pos
       local parent_len = parent.parent_len
       local parent_start = parent.parent_start
-      local parent_full_start = parent.parent_full_start
       local parent_end = parent.parent_end
 
       local user_transients = parent.user_transients -- Should now be *2* TMs minimum!
@@ -1417,58 +1415,77 @@ function factory () return function ()
 
       -- Establish the variables for interacting with the previous child processed...
       -- The only thing subject to change for a *previous* child is its prev_child_len_new (length).
-      -- But other data points are needed to calculate stuff for the current/next child region: -----------------------------
-      local prev_child_reg = nil
-      local prev_child_id = nil
-
+      -- But other data points are needed to calculate stuff for the current/next child region: ----------------------------
       local prev_child_pos_orig = nil -- Erase whichever here ^v are not needed for adjacent/next-child processing! ------------------
       local prev_child_len_orig = nil
       local prev_child_start_orig = nil
       local prev_child_end_orig = nil
+
       local prev_child_pos_new = nil
       local prev_child_len_new = nil
       local prev_child_start_new = nil
       local prev_child_end_new = nil
 
-      local prev_child_tm_orig = nil
-      local prev_child_sp_orig = nil
-      local prev_child_tm_new = nil
-      local prev_child_sp_new = nil
-
-      local prev_safe_to_operate_on = nil
-      local prev_tm_absol_samp_pos = nil
-
       for _, transient in user_transients do -- There will be *one child per TM*, so we can start a loop based on user_transients...
 
-        --------------------------------------------------------------------------------------------------------------------
-        -------------------------------------------------- FIRST CHILDREN --------------------------------------------------
-        --------------------------------------------------------------------------------------------------------------------
+        --[[
+                                  BASIC ORDER OF OPERATIONS HERE:
 
-        -- A first child will have its position and 'start' established based on the parent's.
+                -No actual repositioning/trimming/etc. is occuring here of course.
+                -Just manipulating numbers and then putting them into the "children" table...
 
-        if user_transients[1] then -- Unique handling for 'first children'; ignore any previous child.
+            So, I eventually learned that doing all of this in one go is absolutely nightmarish to keep track of... -_______-
+          So instead, I'm going to mutate "children" in individual passes (similar the the previous code), like so...
 
-          local tm_absol_samp_pos = transient -- I wonder if I should include this in the children table... Hmm... ----------------------
+        ]]
+
+        if user_transients[1] then -- Unique handling for 'first children'; ignore any previous child...
+
+          -------------------------------------------------------------------------------------
+          ------------------------- LOOP 1: Virtually 'Split' Regions -------------------------
+          -------------------------------------------------------------------------------------
+          
+          --[[
+
+          1. Establish the first child's left-side start based on where its SP needs to be. -If no extension needed, leave it alone.
+          2. Set its data as 'prev_child...' data.
+          3. Establish the next (middle) child's left-side start based on where its SP needs to be.
+            -This will serve as an imaginary 'split position'.
+          4. Establish the previous child's *initial* length & end based on this imaginary 'split position'.
+          5. Update the previous child's data in "children".
+          6. Add the current child's data to "children".
+          7. Set the current child's data as 'prev_child...' data.
+          (-Repeat steps 3-7 until all children of this parent are dealt-with (-skipping step 6 if current = final child).)
+
+          --]]
+
+          ---------------------------------------------------------------
+          ------------------------- FIRST CHILD -------------------------
+          ---------------------------------------------------------------
+
+          -- A first child will have its position and 'start' established based on the parent's.
 
           local child_pos_orig = parent_pos -- Keep.
           local child_len_orig = nil -- Will determine when we get to the next child...
           local child_start_orig = parent_start -- Keep.
           local child_end_orig = nil -- Will determine when we get to the next child...
   
-          local child_pos_new = parent_pos -- Will mutate shortly, if necessary...
+          local child_pos_new = nil -- Will mutate shortly...
           local child_len_new = nil  -- Will determine when we get to the next child...
-          local child_start_new = parent_start -- Will mutate shortly, if necessary...
+          local child_start_new = nil -- Will mutate shortly...
           local child_end_new = nil -- Will determine when we get to the next child...
 
-          local tm_to_gl_samp = get_discrepancy(tm_absol_samp_pos) -- Returns the samp dist from TM to the nearest grid line (GL); negative means the TM is ahead.
+          local tm_to_gl_samp = get_discrepancy(transient) -- Returns the samp dist from TM to the nearest grid line (GL); negative means the TM is ahead.
           local tm_to_sp_samp = tm_to_gl_samp * misalign_frac -- Multiply by the user-defined 'misalignment' amount.
           local tm_to_sp_samp_round = round_samples(tm_to_sp_samp) -- Round it to the nearest whole sample.
-          local sp_to_gl_samp = tm_to_gl_samp - tm_to_sp_samp_round ----------------------------
+          --local sp_to_gl = tm_to_gl_samp - tm_to_sp_samp_round --- Calculate later in the repositioning/alignment loop! ------------------------------------
 
-          -- Now mutate to clarify the actual, new position we'll use during cloning:
-          child_pos_new = child_pos_orig - sp_to_gl_samp -- -Subtract? -Add?!?! ----------------------------------- CHECK!
+          local relative_tm = transient - child_pos_orig + child_start_orig
+          local relative_sp = relative_tm - tm_to_sp_samp_round
+          local relative_gl = relative_tm - tm_to_gl_samp
   
-          local safe_pos = tm_absol_samp_pos - tm_to_sp_samp_round - min_before_sp_samp_round -- Establish the MINIMUM 'safe' position required for ultimately applying the SP.
+          local child_type = "First"
+          local safe_pos = transient - tm_to_sp_samp_round - min_before_sp_samp_round -- Establish the MINIMUM 'safe' position required for ultimately applying the SP.
           local safe_to_operate_on = true
           
           if safe_pos < child_pos_orig then -- Have to extend the left-side of the region!
@@ -1479,536 +1496,351 @@ function factory () return function ()
             -- Make sure there is enough space (-on the timeline AND in the region's waveform-) to extend backwards/left:
             if child_pos_orig >= start_extension_needed and child_start_orig >= start_extension_needed then
   
-              child_pos_new = child_pos_orig - start_extension_needed - sp_to_gl_samp ------------ Again, subtract here???
-              --child_len_new = child_len_orig + start_extension_needed
+              child_pos_new = child_pos_orig - start_extension_needed
               child_start_new = child_start_orig - start_extension_needed
-              child_end_new = child_end_orig -- No need to manipulate this (-here/yet).
   
             else
+
+              child_pos_new = child_pos_orig -- Alt., could keep this nil? Hmm... -------------------
+              child_start_new = child_start_orig
               safe_to_operate_on = false -- Keep track of unsafe ones! ----------- Should skip these later, and add something in a popup! --------------
+
             end
   
           end
-
-          local child_tm_orig = tm_absol_samp_pos - child_pos_orig + child_start_orig -- RELATIVE TO the 'zero-start' position!
-          local child_sp_orig = child_tm_orig - tm_to_sp_samp_round ---------------- Subtract here?!?!!!??!?? --------------
-  
-          local child_tm_new = tm_absol_samp_pos - child_pos_new + child_start_new -- RELATIVE TO the 'zero-start' position!
-          local child_sp_new = child_tm_new - tm_to_sp_samp_round ---------------- Subtract here?!?!!!??!?? --------------
   
           children[#children + 1] = {
             parent_id = parent_id,
             parent_pl = parent_pl, -- Current playlist of the parent.
-            parent_pos = parent_pos, -- Still needed for sorting later? ---------------------------
+            parent_pos = parent_pos,
 
             child_reg = nil, -- The exact 'region' object; will determine after cloning...
             child_id = nil, -- Same.
 
             child_pos_orig = child_pos_orig,
-            child_len_orig = nil, -- Will determine with next child...
+            child_len_orig = nil, -- Will determine the *initial value* with the next child...
             child_start_orig = child_start_orig,
             child_end_orig = nil, -- Same.
             child_pos_new = child_pos_new,
             child_len_new = nil, -- Same.
             child_start_new = child_start_new,
             child_end_new = nil, -- Same.
-            -- Samp distances relative to the *furthest-left* edge of the region: (! ! !)
-            child_tm_orig = child_tm_orig, -- Not really necessary now, but maybe later if the user moves a TM and this is detected? -------------------
-            child_sp_orig = child_sp_orig, -- Same.
-            child_tm_new = child_tm_new, -- Same.
-            child_sp_new = child_sp_new, -- Same.
 
             misalign_frac = misalign_frac,
+            relative_tm = relative_tm, -- Samp dist relative to the 'full-start-left-edge' of the region!
+            relative_sp = relative_sp, -- Same.
+            relative_gl = relative_gl, -- Same; should = relative_sp when the child is 'virtually' aligned to the grid, later.
+
+            child_type = child_type,
             safe_to_operate_on = safe_to_operate_on
           }
 
-          -- Now, establish this child as the PREVIOUS CHILD PROCESSED(!):
-          prev_child_reg = parent_reg
-          prev_child_id = nil
-
+          -- Now, establish this first child as the *previous* child processed:
           prev_child_pos_orig = child_pos_orig
           prev_child_len_orig = child_len_orig
           prev_child_start_orig = child_start_orig
           prev_child_end_orig = child_end_orig
+
           prev_child_pos_new = child_pos_new
           prev_child_len_new = child_len_new
           prev_child_start_new = child_start_new
           prev_child_end_new = child_end_new
 
-          prev_child_tm_orig = child_tm_orig -- Again, relative to fully-extended-left starts of the region...
-          prev_child_sp_orig = child_sp_orig
-          prev_child_tm_new = child_tm_new
-          prev_child_sp_new = child_sp_new
-
-          prev_safe_to_operate_on = safe_to_operate_on
-          prev_tm_absol_samp_pos = tm_absol_samp_pos
-
-        ---------------------------------------------------------------------------------------------------------------------
-        -------------------------------------------------- MIDDLE CHILDREN --------------------------------------------------
-        ---------------------------------------------------------------------------------------------------------------------
-
-        -- A middle child will have *both* of its ends adjusted according to what *it* requires,
-        -- as well as what its adjacent 'siblings' require of it.
-        -- We'll also adjust the end and length of the previous child.
-
         elseif not user_transients[user_trans_total] then -- I.E. not the last child region...
 
-          local tm_absol_samp_pos = transient
+          ----------------------------------------------------------------
+          ------------------------- MIDDLE CHILD -------------------------
+          ----------------------------------------------------------------
 
-          local child_pos_orig = tm_absol_samp_pos - protect_before_tm_samp_round - crossfade_samp_round -- Initial estimate.
-          local child_len_orig = nil -- Will determine with the next child...
-          local child_start_orig = child_pos_orig - parent_full_start -- Initial estimate.
-          local child_end_orig = nil -- Will determine with the next child...
+          local child_pos_orig = transient - protect_before_tm_samp_round - crossfade_samp_round -- Initial estimate.
+          local child_len_orig = nil -- Determined w/ next child.
+          local child_start_orig = child_pos_orig - parent_full_pos -- Initial estimate.
+          local child_end_orig = nil -- Determined w/ next child.
   
-          local child_pos_new = nil -- Determined in a moment...
-          local child_len_new = nil
-          local child_start_new = nil
-          local child_end_new = nil
+          local child_pos_new = nil -- Mutated in a moment...
+          local child_len_new = nil -- Determined w/ next child.
+          local child_start_new = nil -- Mutated in a moment...
+          local child_end_new = nil -- Determined w/ next child.
 
-          local tm_to_gl_samp = get_discrepancy(tm_absol_samp_pos)
+          local tm_to_gl_samp = get_discrepancy(transient)
           local tm_to_sp_samp = tm_to_gl_samp * misalign_frac
           local tm_to_sp_samp_round = round_samples(tm_to_sp_samp)
-          local sp_to_gl_samp = tm_to_gl_samp - tm_to_sp_samp_round
 
-          -- Now mutate to clarify the actual, new position we'll use during cloning:
-          child_pos_new = child_pos_orig - sp_to_gl_samp -- -Subtract? -Add?!?! ----------------------------------- CHECK!
+          local relative_tm = transient - child_pos_orig + child_start_orig
+          local relative_sp = relative_tm - tm_to_sp_samp_round
+          local relative_gl = relative_tm - tm_to_gl_samp
   
-          local safe_pos = tm_absol_samp_pos - tm_to_sp_samp_round - min_before_sp_samp_round -- Establish the MINIMUM 'safe' position required for ultimately applying the SP.
+          local child_type = "Middle"
+          local safe_pos = transient - tm_to_sp_samp_round - min_before_sp_samp_round
+          local safe_to_operate_on = true -- No need to mutate this further for middle and final children!
           
-          -- Again, this portion just deals with extending the left-side starting position of the current child:
+          -- Again, this portion just deals with extending the left-side starting position of the current (-a middle-) child:
           if safe_pos < child_pos_orig then -- Have to extend the left-side of the region!
 
             -- Calculate how much extra length (in samples) we need to extend the start/left-side of the region by:
             local start_extension_needed = child_pos_orig - safe_pos
   
-            child_pos_new = child_pos_orig - start_extension_needed - sp_to_gl_samp ------------ Again, subtract here???
-            child_len_new = child_len_orig + start_extension_needed
+            child_pos_new = child_pos_orig - start_extension_needed
             child_start_new = child_start_orig - start_extension_needed
-            child_end_new = child_end_orig -- No need to manipulate this (-here/yet).
   
-          else -- No extension needed!
+          else -- No extension needed (-at least for right now)!
 
-            child_pos_new = child_pos_orig - sp_to_gl_samp ------------ Again, subtract here???
-            child_len_new = child_len_orig
+            child_pos_new = child_pos_orig
             child_start_new = child_start_orig
-            child_end_new = child_end_orig -- No need to manipulate this (-here/yet).
 
           end
-
-          local child_tm_orig = tm_absol_samp_pos - child_pos_orig + child_start_orig
-          local child_sp_orig = child_tm_orig - tm_to_sp_samp_round ---------------- Subtract here?!?!!!??!?? --------------
-  
-          local child_tm_new = tm_absol_samp_pos - child_pos_new + child_start_new
-          local child_sp_new = child_tm_new - tm_to_sp_samp_round ---------------- Subtract here?!?!!!??!?? --------------
   
           children[#children + 1] = {
             parent_id = parent_id,
-            parent_pl = parent_pl, -- Current playlist of the parent.
-            parent_pos = parent_pos, -- Still needed for sorting later? ---------------------------
+            parent_pl = parent_pl,
+            parent_pos = parent_pos,
 
-            child_reg = nil, -- The exact 'region' object; will determine after cloning...
-            child_id = nil, -- Same.
+            child_reg = nil,
+            child_id = nil,
 
             child_pos_orig = child_pos_orig,
-            child_len_orig = parent_len,
-            child_start_orig = parent_start,
-            child_end_orig = parent_end,
+            child_len_orig = child_len_orig,
+            child_start_orig = child_start_orig,
+            child_end_orig = child_end_orig,
             child_pos_new = child_pos_new,
             child_len_new = child_len_new,
             child_start_new = child_start_new,
             child_end_new = child_end_new,
 
-            child_tm_orig = child_tm_orig,
-            child_sp_orig = child_sp_orig,
-            child_tm_new = child_tm_new,
-            child_sp_new = child_sp_new,
-
             misalign_frac = misalign_frac,
+            relative_tm = relative_tm,
+            relative_sp = relative_sp,
+            relative_gl = relative_gl,
+
+            child_type = child_type,
             safe_to_operate_on = safe_to_operate_on
           }
 
+          -- Now determine/mutate the previous child's length & end data:
+          prev_child_len_orig = child_pos_new - prev_child_pos_new -- orig = original, which reflects the earliest virtual 'split' position.
+          prev_child_len_new = prev_child_len_orig -- Only THESE "new" ones can/should mutate later in the 'overlaps' loop...
+          prev_child_end_orig = prev_child_start_new + prev_child_len_orig
+          prev_child_end_new = prev_child_end_orig
 
+          -- Update the relevant lengths/ends in the previous child...
+          -- Using [#children - 1] should now point to the previous one: ----------------------------------------------
+          children[#children - 1].child_len_orig = prev_child_len_orig
+          children[#children - 1].child_end_orig = prev_child_end_orig
+          children[#children - 1].child_len_new = prev_child_len_new
+          children[#children - 1].child_end_new = prev_child_end_new
 
-
-
-
-
-
-          -- Now, establish this child as the PREVIOUS CHILD PROCESSED!:
-          prev_child_reg = parent_reg
-          prev_child_id = nil
-
+          -- Now, establish this current, middle child as the *previous* child processed:
           prev_child_pos_orig = child_pos_orig
-          prev_child_len_orig = parent_len
-          prev_child_start_orig = parent_start
-          prev_child_end_orig = parent_end
+          prev_child_len_orig = child_len_orig
+          prev_child_start_orig = child_start_orig
+          prev_child_end_orig = child_end_orig
+
           prev_child_pos_new = child_pos_new
           prev_child_len_new = child_len_new
           prev_child_start_new = child_start_new
           prev_child_end_new = child_end_new
 
-          prev_child_tm_orig = child_tm_orig
-          prev_child_sp_orig = child_sp_orig
-          prev_child_tm_new = child_tm_new
-          prev_child_sp_new = child_sp_new
+        else -- For a last/final child of a parent region...
 
-          prev_safe_to_operate_on = safe_to_operate_on
-          prev_tm_absol_samp_pos = prev_tm_absol_samp_pos
+          --------------------------------------------------------------
+          ------------------------- LAST CHILD -------------------------
+          --------------------------------------------------------------
 
-        -------------------------------------------------------------------------------------------------------------------
-        -------------------------------------------------- LAST CHILDREN --------------------------------------------------
-        -------------------------------------------------------------------------------------------------------------------
+          -- A last child will have its length and end established based on the parent's.
+          -- We'll also adjust the end and length of the previous child.
 
-        -- A last child will have its length and end established based on the parent's.
-        -- We'll also adjust the end and length of the previous child.
+          local child_pos_orig = transient - protect_before_tm_samp_round - crossfade_samp_round -- Initial estimates...
+          local child_len_orig = parent_pos + parent_len - child_pos_orig
+          local child_start_orig = child_pos_orig - parent_full_pos
+          local child_end_orig = child_len_orig + child_start_orig
 
-        else
+          local child_pos_new = nil -- Mutated in a moment...
+          local child_len_new = nil
+          local child_start_new = nil
+          local child_end_new = nil
 
+          local tm_to_gl_samp = get_discrepancy(transient)
+          local tm_to_sp_samp = tm_to_gl_samp * misalign_frac
+          local tm_to_sp_samp_round = round_samples(tm_to_sp_samp)
 
+          local relative_tm = transient - child_pos_orig + child_start_orig
+          local relative_sp = relative_tm - tm_to_sp_samp_round
+          local relative_gl = relative_tm - tm_to_gl_samp
 
+          local child_type = "Last"
+          local safe_pos = transient - tm_to_sp_samp_round - min_before_sp_samp_round
+          local safe_to_operate_on = true -- Always true here.
 
+          if safe_pos < child_pos_orig then -- Have to extend the left-side of the region!
 
+            -- Calculate how much extra length (in samples) we need to extend the start/left-side of the region by:
+            local start_extension_needed = child_pos_orig - safe_pos
 
+            child_pos_new = child_pos_orig - start_extension_needed
+            child_len_new = child_len_orig + start_extension_needed
+            child_start_new = child_start_orig - start_extension_needed
+            child_end_new = child_end_orig -- Not affected here, by start_extension_needed.
 
+          else -- No extension needed (-at least for right now)!
 
-
-        end
-
-      end
-
-
-
-
-
-
-        local region_to_split = parent_reg -- Start with the parent_reg, of course; will mutate soon as the parent is split into 'children'...
-
-        local current_split_pos_num = 0
-        --local last_split = false
-        local total_split_positions = #split_positions
-
-        for _, split_position in ipairs(split_positions) do
-
-          current_split_pos_num = current_split_pos_num + 1
-
-          -- Get a 'snapshot' of all of the current region IDs on this one track's playlist:
-          local inner_initial_region_ids = get_region_ids(playlist)
-
-          -- MAKE THE SPLIT:
-          playlist:split_region(region_to_split, Temporal.timepos_t(split_position))
-
-          -- Now, find the *2* newly-created regions; and also get and apply TM positions collected earlier:
-          local two_new_regions = {}
-
-          -- Paul has now confirmed to me (on the IRC) that iterating through the playlist like this should return regions
-          -- in chronological order (earliest to latest) and then by *index layer*:
-          -- Quoting him directly: "yes, playlists are arranged in temporal order, then layer order", and
-          -- "i.e. if there are two regions placed at the same position, they will (or should be) occur in layer order (reversed, bottom to top)".
-          -- Therefore, I should be able to 'catch' the two_new_regions and add their data to split_regions reliably and safely like so:
-          for poten_new_region in playlist:region_list():iter() do -- NEW REGION-CHECKING LOOP!
-
-            local id_to_check = poten_new_region:to_stateful():id():to_s()
-            local poten_split_reg_start = poten_new_region:position():samples()
-
-            local stop_checking = false
-
-            if not inner_initial_region_ids[id_to_check] then -- The region is NEW! -It MUST be added to at least two_new_regions...
-                                                              -- Only *first/left-side* regions should be added to split_regions, UNLESS this was the last split for the original parent...
-              two_new_regions[#two_new_regions + 1] = poten_new_region -- So add it to two_new_regions.
-
-              -- Establish the current TM in the user_transients associated with this parent:
-              local tm_num = current_split_pos_num + #two_new_regions - 1
-              local current_tm = user_transients[tm_num]
-
-              if #two_new_regions == 1 then
-
-                split_regions[#split_regions + 1] = {
-                  parent_id = parent_id, -- Getting this ID is/was necessary in the creation of overlaps, later on.
-                  parent_pos = parent_pos,
-                  split_region = poten_new_region,
-                  split_reg_pos = poten_split_reg_start, -- Included for sorting, momentarily...
-                  split_reg_pos_new = nil, -- We'll mutate this later to the actual new position each will need.
-                  split_reg_tm = current_tm,
-                  split_reg_sp = nil
-                }
-
-              elseif #two_new_regions == 2 then
-
-                stop_checking = true -- No need to continue checking if the two have been identified!
-
-                -- And then do NOT add the 2nd region in two_new_regions to split_regions UNLESS it's the LAST split that's happening for this parent:
-                if current_split_pos_num == total_split_positions then -- For FINAL splits/split-positions, we MUST now include that right-side region into split_regions!!!
-
-                  split_regions[#split_regions + 1] = {
-                    parent_id = parent_id,
-                    parent_pos = parent_pos,
-                    split_region = poten_new_region,
-                    split_reg_pos = poten_split_reg_start,
-                    split_reg_pos_new = nil,
-                    split_reg_tm = current_tm,
-                    split_reg_sp = nil
-                  }
-
-                end
-
-              end
-
-              if stop_checking then
-                break -- Will break from the 'for poten_new_region' loop...
-              end
-
-            end
+            child_pos_new = child_pos_orig
+            child_len_new = child_len_orig
+            child_start_new = child_start_orig
+            child_end_new = child_end_orig
 
           end
 
-          --if #two_new_regions ~= 2 then
-            --error("Expected exactly 2 newly-created regions after split!")
-          --end
+          children[#children + 1] = {
+            parent_id = parent_id,
+            parent_pl = parent_pl,
+            parent_pos = parent_pos,
 
-          -- Establish the NEXT region to split:
-          region_to_split = two_new_regions[2] -- The one to split next should *always* be the 2nd (latter) entry.
+            child_reg = nil,
+            child_id = nil,
 
-        end
+            child_pos_orig = child_pos_orig,
+            child_len_orig = child_len_orig,
+            child_start_orig = child_start_orig,
+            child_end_orig = child_end_orig,
+            child_pos_new = child_pos_new,
+            child_len_new = child_len_new,
+            child_start_new = child_start_new,
+            child_end_new = child_end_new,
 
-      end
+            misalign_frac = misalign_frac,
+            relative_tm = relative_tm,
+            relative_sp = relative_sp,
+            relative_gl = relative_gl,
 
-    end
- 
-    table.sort(split_regions, function(a, b)
+            child_type = child_type,
+            safe_to_operate_on = safe_to_operate_on
+          }
 
-      -- First, group by original parent's timeline position:
-      if a.parent_pos ~= b.parent_pos then
-          return a.parent_pos < b.parent_pos
-      end
-  
-      -- Within each parent group, sort children by their own position:
-      return a.split_reg_pos < b.split_reg_pos
-  
-    end)
+          -- Now determine/mutate the previous child's length & end data:
+          prev_child_len_orig = child_pos_new - prev_child_pos_new -- orig = original, which reflects the earliest virtual 'split' position.
+          prev_child_len_new = prev_child_len_orig -- Only THESE "new" ones can/should mutate later in the 'overlaps' loop...
+          prev_child_end_orig = prev_child_start_new + prev_child_len_new
+          prev_child_end_new = prev_child_end_orig
 
-    if debug_pause and debug_pause_popup("SAC: Split & Establish Split Regions") then return end
+          -- Update the relevant lengths/ends in the previous child...
+          -- Using [#children - 1] should now point to the previous one: ----------------------------------------------
+          children[#children - 1].child_len_orig = prev_child_len_orig
+          children[#children - 1].child_end_orig = prev_child_end_orig
+          children[#children - 1].child_len_new = prev_child_len_new
+          children[#children - 1].child_end_new = prev_child_end_new
 
-
-
-
-
-
-    ----------------------------------------------------------------------------------------------------------------
-    -- Won't even need to do this I don't think:
-    -- Take basically a 'before snapshot' of initial regions upon the current playlist: ------------ But this is a PROBLEM if I'm eventually going to accept regions across multiple tracks/playlists!
-    local playlist = parents[1].region:playlist() -- For now, we just need one region from this playlist (-all should be on the same playlist!).
-    local initial_region_ids = get_region_ids(playlist)
-
-
-    -- Should just incorporate this into the script; don't use as this function:
-    local function get_region_ids(playlist)
-
-      local region_ids = {}
-
-      for region in playlist:region_list():iter() do
-          local id = region:to_stateful():id():to_s()
-          region_ids[id] = true
-      end
-
-      return region_ids
-    end
-
-    ----------------------------------------------------------------------------------------------------------------
-
-
-
-
-
-    --------------------------------------------------------------------------------------------------------------------------
-    -------------------------------------------------- APPLY SYNC POSITIONS --------------------------------------------------
-    --------------------------------------------------------------------------------------------------------------------------
-
-    -- Here we need to ensure that each SP is actually place-able on a *visible* portion of each region.
-    -- For this, we may have to extend the region forward by a certain amount, depending on the SP, etc..
-    -- The 'tighter' the performance, the closer TMs and SPs will be, and the less likely we'll have to lengthen region starts:
-    for _, split_entry in ipairs(split_regions) do
-
-      local split_region = split_entry.split_region
-      local split_reg_pos = split_entry.split_reg_pos
-      local split_reg_tm = split_entry.split_reg_tm
-
-      -- Get us the discrepency/distance (in samples) to the nearest marker (-before or after is irrelevant right now).
-      -- get_discrepancy returns "discrepancy", which can be - or +: negative means the TM is early; positive means it's late.
-      -- Multiply by misalign_frac to give us the appropriate, user-defined sample-distance the SP needs to be from the TM:
-      local tm_to_sp_samp = get_discrepancy(split_reg_tm) * misalign_frac
-      local tm_to_sp_samp_round = round_samples(tm_to_sp_samp) -- Need to round this to the nearest sample before feeding into set_sync_position(). 
-
-      local potential_sync_pos = split_reg_tm - tm_to_sp_samp_round -- Subtract here, confirmed.
-
-       -- Now check the potential_sync_pos against min_before_sp_samp_round to keep any created SP 'well away' from a starting/left-side edge:
-      if potential_sync_pos - min_before_sp_samp_round < split_reg_pos then
-
-        -- Calculate how much extra length (in samples) we need to extend the start/left-side of the region by:
-        local start_extension_needed = split_reg_pos - potential_sync_pos + min_before_sp_samp_round
-
-        local split_region_start = split_region:start():samples()
-        local split_region_length = split_region:length():samples()
-    
-        -- Make sure there is enough space to extend backwards/left: ---------------------- If not, then what? -Keep track of this?
-        if split_reg_pos >= start_extension_needed and split_region_start >= start_extension_needed then
-    
-          split_region:trim_to (
-            Temporal.timepos_t(split_reg_pos - start_extension_needed), ----------------------------------
-            Temporal.timecnt_t(split_region_length + start_extension_needed)
-          )
-
-          -- NOW add the SP:
-          split_region:set_sync_position(Temporal.timepos_t(potential_sync_pos))
-          split_entry.split_reg_sp = potential_sync_pos
+          end
 
         end
 
-      else
-        -- Set the sync position immediately, as it's guaranteed to be in a visible place, and one that respects min_before_sp_samp_round:
-        split_region:set_sync_position(Temporal.timepos_t(potential_sync_pos))
-        split_entry.split_reg_sp = potential_sync_pos
-
       end
 
     end
 
-    if debug_pause and debug_pause_popup("SAC: Apply Sync Positions") then return end
+    if debug_pause and debug_pause_popup("SAC: Establish Child Regions") then return end
 
-    ------------------------------------------------------------------------------------------------------------------------
-    -------------------------------------------------- REPOSITION REGIONS --------------------------------------------------
-    ------------------------------------------------------------------------------------------------------------------------
+    --------------------------------------------------------------------------------------------------------------------------------
+    -------------------------------------------------- VIRTUALLY ALIGN SPs to GLs --------------------------------------------------
+    --------------------------------------------------------------------------------------------------------------------------------
 
-    -- Literally just move each region until the SP = the nearest grid line.
-    -- Not snapping here, but manually positioning. (-Is a snapping method even available? -Doesn't really matter to me, honestly.)
+    -- 1. Adjust the positional data for each child in "children" based on how it must move to align its SP with the nearest GL.
+    -- 2. Update the child's data in "children".
 
-    -- ... (!!) Also, using *only a single loop* here where we would 'spam' Ardour with repeated probes of region positions/lengths and then
-    -- immediately *reposition* just the current split_region... -this was crashing Ardour like 75% of the time... -___-
-    -- So instead, which so far seems reliable, I've now divided the 'probing' logic and the actual repositioning logic into two separate loops.
-    -- Start with the 'probing loop':
-    for _, split_entry in ipairs(split_regions) do
+    for _, child in ipairs(children) do
 
-      local split_region = split_entry.split_region
-      --local split_reg_pos = split_entry.split_reg_pos
-      local split_reg_sp = split_entry.split_reg_sp
-      local discrepancy = get_discrepancy(split_reg_sp)
-      --local split_reg_pos_new = split_reg_pos - discrepancy -- *Subtract* here, yes.
+      local child_pos_new = child.child_pos_new
 
-      local current_region_pos = split_region:position():samples() -- Get the CUURENT position, since it was moved earlier, potentially. --------------------
-      local split_reg_pos_new = current_region_pos - discrepancy -- *Subtract* here, yes.
+      local relative_sp = child.relative_sp
+      local relative_gl = child.relative_gl
 
-      -- Store the calculated position in this particular entry:
-      split_entry.split_reg_pos_new = split_reg_pos_new
+      local dist_to_move = relative_sp - relative_gl -- Will = 0 of these two relative amounts happen to be identical.
+
+      child_pos_new = child_pos_new - dist_to_move -------------------------------
+
+      child.child_pos_new = child_pos_new -- All other length, start, and end values stay identical here.
 
     end
 
-    for _, split_entry in ipairs(split_regions) do
+    if debug_pause and debug_pause_popup("SAC: Virtually Align SPs to GLs") then return end
 
-      local split_reg_pos_new = split_entry.split_reg_pos_new
-      print("split_reg_pos_new: " .. split_reg_pos_new)
-
-    end
-
-    if debug_pause and debug_pause_popup("SAC: New Positions Calculation") then return end
-
-    -- NOW, do the actual respositioning of each split_region:
-    for _, split_entry in ipairs(split_regions) do
-
-      local split_region = split_entry.split_region
-      local split_reg_pos_new = split_entry.split_reg_pos_new
-
-      if split_reg_pos_new ~= nil then -- Don't attempt to move to a nil position, of course...
-
-        split_region:set_position(Temporal.timepos_t(split_reg_pos_new)) -- Wrap it properly.
-
-        --ARDOUR.LuaAPI.usleep(5000) -- Pause for 5 ms -----------------------------------------------------------------
-
-        -- Wait for the next audio process cycle:
-        local callback_ok = ARDOUR.LuaAPI.wait_for_process_callback(0, 1000)
-
-        if not callback_ok then
-          print("WARNING: Timed out waiting for audio process callback.")
-        end
-
-      end
-
-    end
-
-    if debug_pause and debug_pause_popup("SAC: Repositioning Regions") then return end
-
-    ---------------------------------------------------------------------------------------------------------------------
-    -------------------------------------------------- ADJUST OVERLAPS --------------------------------------------------
-    ---------------------------------------------------------------------------------------------------------------------
+    -------------------------------------------------------------------------------------------------------------------------------
+    -------------------------------------------------- VIRTUALLY ADJUST OVERLAPS --------------------------------------------------
+    -------------------------------------------------------------------------------------------------------------------------------
 
     -- TO-DO: Also, this script should detect what layering/overlap setting(s) is currently in place, and warn the user (or flip it for them)
     -- if, say, 'Manual Layering' is currently active. -Also, is that a universal DAW thing?  That would (maybe?) suck if so... -___-
     -- Many things to consider!
 
-    local earlier_split_region = nil
-    local region_later = nil
-    local first_reg_of_parent = true
-    local current_parent_id
+    --[[
 
-    for _, split_entry in ipairs(split_regions) do
+    1. Establish any first child (of a parent) data as 'prev_child...' data, but don't mutate anything yet.
+    2. Adjust the next child's front-end, if necessary, to cover a potential gap between it and the previous child. -------------
+    3. Adjust the length & end of the previous child to extend an amount (earlier_reg_extra_after_sp_ms) past the current child's GL.
+    4. Update the previous child's data in "children".
+    5. Add the current child's data to "children".
+    6. Set the current child's data as 'prev_child...' data.
+    (-Repeat steps 2-6 until all children of this parent are dealt-with (-skipping step 6 if current = final child).)
 
-      local split_region = split_entry.split_region
-      local parent_id = split_entry.parent_id
+    --]]
 
-      if parent_id ~= current_parent_id then -- Would mean we're onto a NEW set of 'children' split regions now, therefore...
-        first_reg_of_parent = true -- Will now skip the next block, as it should.
-      end
+    local prev_child = nil
 
-      if first_reg_of_parent then -- First regions of original 'parent' regions should be (initially) skipped! -Still will adjust each, maybe, but as an *earlier_split_region*.
+    for _, child in ipairs(children) do
 
-        current_parent_id = parent_id
-        earlier_split_region = split_region -- Establish this one as the earlier one now.
-        first_reg_of_parent = false -- Mutate so the next (2nd) region won't be skipped like this.
+      local child_type = child.child_type
 
-      else
+      if child_type ~= "First" then
 
-        -- In a nutshell, we just need to compare two positions at this point:
-        -- 1: The starting position of the later split_region.
-        -- 2: The *starting position* of the earlier_split_region's final/ending *crossfade*.
-        -- -Those positions need to (-at a bare minimum-) line-up.
-        -- To 'safely' achieve this, however, we must NEVER diminish the length of a latter split_region (from its start),
-        -- as that could actively risk cutting-into our protect_before_tm_ms amount (-as well as the SP & TM themselves):
-        local earlier_split_reg_start = earlier_split_region:position():samples()
-        local earlier_split_reg_length = earlier_split_region:length():samples()
-        local earlier_split_reg_end = earlier_split_reg_start + earlier_split_reg_length
-        local earlier_split_reg_end_cross_start = earlier_split_reg_end - crossfade_samp_round
+        local child_pos_new = child.child_pos_new
+        local child_len_new = child.child_len_new
+        local child_start_new = child.child_start_new
+        local child_end_new = child.child_end_new
+  
+        local relative_sp = child.relative_sp
+        local relative_gl = child.relative_gl
 
-        local split_reg_start = split_region:position():samples()
-        local split_reg_length = split_region:length():samples()
-        local split_reg_sync_pos = split_region:sync_position()
+        local prev_child_pos_new = prev_child.child_pos_new
+        local prev_child_len_new = prev_child.child_len_new
+        local prev_child_end_new = prev_child.child_end_new
 
-        --local transients = split_region:transients()
-        --local user_tm = transients:front() -- There should only be ONE user transient here, and it should be first! --------------------------------
+        local prev_child_absol_samp_end = prev_child_pos_new + prev_child_len_new
 
-        if split_reg_start > earlier_split_reg_end_cross_start then -- Need to extend the left-side of this later split_region to the appropriate spot...
-                                                                    -- If we don't do this and merely lengthen the earlier_split_region (-below), we risk creating
-                                                                    -- a *'double-transient'* situation ! ! !
-          local samp_to_extend = split_reg_start - earlier_split_reg_end_cross_start
+        if prev_child_absol_samp_end < child_pos_new then -- There's a gap between this child and the previous, so we need to extend 
+                                                          -- the left-side 'start' of this child (-to prevent 'double transients').
+          local start_extension = child_pos_new - prev_child_absol_samp_end
 
-          split_region:trim_to (
-            Temporal.timepos_t(split_reg_start - samp_to_extend),
-            Temporal.timecnt_t(split_reg_length + samp_to_extend)
-          )
+          child_pos_new = child_pos_new - start_extension
+          child_len_new = child_len_new + start_extension
+          child_start_new = child_start_new - start_extension
+          -- child_end_new does NOT have to be mutated, -it stays the same.
 
-        end -- If split_reg_start == earlier_split_reg_end_cross_start, then nothing should happen (-except lengthening the earlier one (-below)), which is fine.
+          -- Now amend the saved values:
+          child.child_pos_new = child_pos_new
+          child.child_len_new = child_len_new
+          child.child_start_new = child_start_new
 
-        -- Now extend (or shrink, in some (likely rare) cases) ALL lengths (at the ends) of all earlier_split_regions(!):
-        local samp_to_add = split_reg_sync_pos:samples() - earlier_split_reg_end + earlier_reg_extra_after_sp_samp_round
-        local new_length = earlier_split_reg_length + samp_to_add
+        end
 
-        earlier_split_region:set_length(Temporal.timecnt_t(new_length))
+        -- Now calculate the 'needed', extra length for the previous child, and apply that amount:
+        local prev_end_extension = relative_gl - child_start_new + earlier_reg_extra_after_sp_ms
 
-        -- After the operations are complete (upon the current split_region), mutate it accordingly:
-        earlier_split_region = split_region
+        prev_child_len_new = prev_child_len_new + prev_end_extension
+        prev_child_end_new = prev_child_end_new + prev_end_extension
+
+        prev_child.child_len_new = prev_child_len_new
+        prev_child.child_end_new = prev_child_end_new
 
       end
+
+      prev_child = child -- This will apply to ALL children, regardless of child_type.
 
     end
 
-    if debug_pause and debug_pause_popup("SAC: Adjust Overlaps") then return end
+    if debug_pause and debug_pause_popup("SAC: Virtually Adjust Overlaps") then return end
+
+
+
+
 
     ------------------------------------------------------------------------------------------------------------------
     -------------------------------------------------- ADJUST FADES --------------------------------------------------
@@ -2054,7 +1886,7 @@ function factory () return function ()
     ------------------------------------------------------------------------------------------------------------------------
 
     -- Flip all 'time domains' to BeatTime!  For now, this will be the 'standard' with this script...
---[[
+
     for _, split_entry in ipairs(split_regions) do
 
       local split_region = split_entry.split_region
@@ -2063,7 +1895,7 @@ function factory () return function ()
     end
 
     if debug_pause and debug_pause_popup("SAC: Adjust Time Domain") then return end
---]]
+
   end
 
   ------------------------------------------------------------------------------------------------------------------------------------------
@@ -2520,6 +2352,14 @@ end end
 
 
   -------------- Other Ideas/Notes --------------
+
+  0.  
+    -- Paul has now confirmed to me (on the IRC) that iterating through the playlist like this should return regions
+    -- in chronological order (earliest to latest) and then by *index layer*:
+    -- Quoting him directly: "yes, playlists are arranged in temporal order, then layer order", and
+    -- "i.e. if there are two regions placed at the same position, they will (or should be) occur in layer order (reversed, bottom to top)".
+    -- Therefore, I should be able to 'catch' the two_new_regions and add their data to split_regions reliably and safely like so:
+
 
   1. You could have a persisent .tsv(?) log, one per project OR snapshot(???) to keep track of ORIGINAL split-region positions.
     - Might be useful if you aligned to 100% (from original positions), say, did a bunch
