@@ -1408,7 +1408,6 @@ function factory () return function ()
     for _, parent in ipairs(parents) do
 
       -- Establish various parent region attributes:
-      local parent_reg = parent.parent_reg
       local parent_id = parent.parent_id
       local parent_pl = parent.parent_pl
 
@@ -1421,18 +1420,9 @@ function factory () return function ()
       local user_transients = parent.user_transients -- Should now be *2* TMs minimum!
       local user_trans_total = #user_transients -- Establish total # of TMs.
 
-      -- Establish the variables for interacting with the previous child processed...
-      -- The only thing subject to change for a *previous* child is its prev_child_len_new (length).
-      -- But other data points are needed to calculate stuff for the current/next child region: ----------------------------
-      local prev_child_pos_orig = nil -- Erase whichever here ^v are not needed for adjacent/next-child processing! ------------------
-      local prev_child_len_orig = nil
+      -- Establish the variables for interacting with the previous child processed:
+      local prev_child_pos_orig = nil
       local prev_child_start_orig = nil
-      local prev_child_end_orig = nil
-
-      local prev_child_pos_new = nil
-      local prev_child_len_new = nil
-      local prev_child_start_new = nil
-      local prev_child_end_new = nil
 
       for _, transient in user_transients do -- There will be *one child per TM*, so we can start a loop based on user_transients...
 
@@ -1518,10 +1508,10 @@ function factory () return function ()
             child_start_orig = child_start_orig,
             child_end_orig = nil,
 
-            child_pos_new = nil,
-            child_len_new = nil,
-            child_start_new = nil,
-            child_end_new = nil,
+            child_pos_new = child_pos_orig, -- Setting these "new" ones as the "orig" ones, only for clone testing, really...
+            child_len_new = child_len_orig, -- -But it's not a problem to keep it this way (-for each child_type-) for this loop.
+            child_start_new = child_start_orig,
+            child_end_new = child_end_orig,
 
             misalign_frac = misalign_frac,
             relative_tm = relative_tm, -- Samp dist relative to the 'full-start-left-edge' of the region!
@@ -1581,10 +1571,10 @@ function factory () return function ()
             child_start_orig = child_start_orig,
             child_end_orig = child_end_orig,
 
-            child_pos_new = nil,
-            child_len_new = nil,
-            child_start_new = nil,
-            child_end_new = nil,
+            child_pos_new = child_pos_orig,
+            child_len_new = child_len_orig,
+            child_start_new = child_start_orig,
+            child_end_new = child_end_orig,
 
             misalign_frac = misalign_frac,
             relative_tm = relative_tm,
@@ -1595,8 +1585,8 @@ function factory () return function ()
           }
 
           -- Now determine/mutate the previous child's length & end data:
-          prev_child_len_orig = child_pos_orig - prev_child_pos_orig -- orig = original, which reflects the earliest virtual 'split' position.
-          prev_child_end_orig = prev_child_start_orig + prev_child_len_orig
+          local prev_child_len_orig = child_pos_orig - prev_child_pos_orig -- orig = original, which reflects the earliest virtual 'split' position.
+          local prev_child_end_orig = prev_child_start_orig + prev_child_len_orig
 
           -- Update the relevant lengths/ends in the previous child...
           -- Using [#children - 1] should now point to the previous one: ---------------------------------------------- Yes?
@@ -1613,7 +1603,7 @@ function factory () return function ()
           ------------------------- LAST CHILD -------------------------
           --------------------------------------------------------------
 
-          -- A last child will have its length and end established based on the parent's.
+          -- A last child will have its "orig" length and end established based on the parent's.
           -- We'll also adjust the end and length of the previous child.
 
           local child_type = "Last"
@@ -1621,7 +1611,7 @@ function factory () return function ()
           local child_pos_orig = transient - protect_before_tm_samp_round - crossfade_samp_round -- Initial estimates...
           local child_len_orig = parent_pos + parent_len - child_pos_orig
           local child_start_orig = child_pos_orig - parent_full_pos
-          local child_end_orig = child_start_orig + child_len_orig
+          local child_end_orig = parent_end -- Also equal to child_start_orig + child_len_orig, but w/e.
 
           local tm_to_gl_samp = get_discrepancy(transient)
           local tm_to_sp_samp = tm_to_gl_samp * misalign_frac
@@ -1658,10 +1648,10 @@ function factory () return function ()
             child_start_orig = child_start_orig,
             child_end_orig = child_end_orig,
 
-            child_pos_new = nil,
-            child_len_new = nil,
-            child_start_new = nil,
-            child_end_new = nil,
+            child_pos_new = child_pos_orig,
+            child_len_new = child_len_orig,
+            child_start_new = child_start_orig,
+            child_end_new = child_end_orig,
 
             misalign_frac = misalign_frac,
             relative_tm = relative_tm,
@@ -1672,13 +1662,11 @@ function factory () return function ()
           }
 
           -- Determine & mutate the previous child's length & end data:
-          prev_child_len_orig = child_pos_orig - prev_child_pos_orig
-          prev_child_end_orig = prev_child_start_orig + prev_child_len_orig
+          local prev_child_len_orig = child_pos_orig - prev_child_pos_orig
+          local prev_child_end_orig = prev_child_start_orig + prev_child_len_orig
 
           children[#children - 1].child_len_orig = prev_child_len_orig
           children[#children - 1].child_end_orig = prev_child_end_orig
-
-          end
 
         end
 
@@ -1705,12 +1693,21 @@ function factory () return function ()
 
       local relative_sp = child.relative_sp
       local relative_gl = child.relative_gl
-
       local dist_to_move = relative_sp - relative_gl -- Will = 0 of these two relative amounts happen to be identical.
 
-      child_pos_new = child_pos_new - dist_to_move -------------------------------
+      -- Mutate just these two, as all other length, start, and end values stay identical here:
+      child_pos_new = child_pos_new - dist_to_move ------------------------------- Subtract? -------------------------------------------- ?
+      relative_gl = relative_gl - dist_to_move ------------------------------- Subtract? -------------------------------------------- ?
 
-      child.child_pos_new = child_pos_new -- All other length, start, and end values stay identical here.
+      -- Now update them:
+      child.child_pos_new = child_pos_new
+      child.relative_gl = relative_gl
+
+      if relative_gl ~= relative_sp then
+        print("SP and GL are not aligned!") -------------------------------- debug!
+        print("Relative SP: " .. relative_sp)
+        print("Relative GL: " .. relative_gl)
+      end
 
     end
 
@@ -1742,15 +1739,16 @@ function factory () return function ()
 
       local child_type = child.child_type
 
-      if child_type ~= "First" then -- For each first child, ONLY set it as the previous one (via prev_child = child below)
+      if child_type ~= "First" then -- For each first child, ONLY set it as the previous one (via prev_child = child, below)
                                     -- and manipulate its "new" length (& end) during *the next region's* processing...
         local child_pos_new = child.child_pos_new
         local child_len_new = child.child_len_new
         local child_start_new = child.child_start_new
-        local child_end_new = child.child_end_new
+        local child_end_new = child.child_end_new -- The relative "end" does NOT change for the *CURRENT* child (-only previous).
   
         local relative_sp = child.relative_sp
         local relative_gl = child.relative_gl
+        local gl_absol_samp_pos = child_pos_new - child_start_new + relative_gl
 
         local prev_child_pos_new = prev_child.child_pos_new
         local prev_child_len_new = prev_child.child_len_new
@@ -1765,7 +1763,7 @@ function factory () return function ()
           child_pos_new = child_pos_new - start_extension
           child_len_new = child_len_new + start_extension
           child_start_new = child_start_new - start_extension
-          -- child_end_new does NOT have to be mutated, -it stays the same.
+          -- child_end_new is not affected here.
 
           -- Now amend the saved values:
           child.child_pos_new = child_pos_new
@@ -1774,8 +1772,8 @@ function factory () return function ()
 
         end
 
-        -- Now calculate the 'needed', extra length for the previous child, and apply that amount:
-        local prev_end_extension = relative_gl - child_start_new + earlier_reg_extra_after_sp_ms
+        -- Now calculate the desired/'necessary' extra length for the *PREVIOUS* child, and apply that amount:
+        local prev_end_extension = gl_absol_samp_pos - prev_child_absol_samp_end + earlier_reg_extra_after_sp_ms
 
         prev_child_len_new = prev_child_len_new + prev_end_extension
         prev_child_end_new = prev_child_end_new + prev_end_extension
@@ -1791,63 +1789,92 @@ function factory () return function ()
 
     if debug_pause and debug_pause_popup("SAC: Virtually Adjust Overlaps") then return end
 
-
-
-
-
-    ------------------------------------------------------------------------------------------------------------------
-    -------------------------------------------------- ADJUST FADES --------------------------------------------------
-    ------------------------------------------------------------------------------------------------------------------
+    ------------------------------------------------------------------------------------------------------------------------
+    -------------------------------------------------- CLONE THE CHILDREN --------------------------------------------------
+    ------------------------------------------------------------------------------------------------------------------------
 
     -- How to determine which should be FadeLinear, and which FadeConstant (or user-defined one)? Hmm...
     -- I.E., how to easily tell if certain side-by-side regions were not moved *relative* to eachother?
     -- ... Or, disregard this and just use FadeConstant (etc.) or FadeLinear for ALL fades? Hmm.....
 
-    local current_parent_id
-    local first_reg_of_parent = true
-    local last_reg_of_parent = false --------------------------------------------
-    
-    for _, split_entry in ipairs(split_regions) do
+    for _, child in ipairs(children) do
+  
+      local parent_id = child.parent_id -- The region id to clone.
+      local parent_pl = child.parent_pl -- The track playlist to add the clone to.
 
-      local split_region = split_entry.split_region
-      local parent_id = split_entry.parent_id
+      local child_type = child.child_type
 
-      local audio_region = split_region:to_audioregion() -- The fade adjuster bindings are bound to *"AudioRegion"* only!
+      local child_pos_new = child.child_pos_new
+      local child_len_new = child.child_len_new
+      local child_start_new = child.child_start_new
 
-      if parent_id ~= current_parent_id then -- Start of new 'parent', thus...
-        first_reg_of_parent = true
+      local relative_sp = child.relative_sp
+      local sp_absol_samp_pos = child_pos_new - child_start_new + relative_sp ------------------------------------------------------ Add?
+  
+      local base = ARDOUR.RegionFactory.region_by_id(PBD.ID(parent_id))
+      local clone = ARDOUR.RegionFactory.clone_region(base, false, false):to_audioregion()
+  
+      -- Set the appropriate "trim"/size/etc.:
+      clone:trim_to(Temporal.timepos_t(child_start_new), Temporal.timecnt_t(child_len_new))
+
+      -- Set the clone's/child's position:
+      clone:set_position(Temporal.timepos_t(child_pos_new))
+
+      -- Apply the Sync Position (SP), and as an *absolute samples* position:
+      clone:set_sync_position(Temporal.timepos_t(sp_absol_samp_pos))
+
+      -- Alter fade data:
+      if child_type == "First" then -- Don't alter the original (i.e. parent's) fade-in.
+
+        clone:set_fade_out_length(64)
+        clone:set_fade_out_shape(fade_shape)
+        clone:set_fade_out_active(true)
+
+      elseif child_type == "Middle" then
+
+        clone:set_fade_in_length(crossfade_samp_round)
+        clone:set_fade_in_shape(fade_shape)
+        clone:set_fade_in_active(true)
+
+        clone:set_fade_out_length(64)
+        clone:set_fade_out_shape(fade_shape)
+        clone:set_fade_out_active(true)
+
+      elseif child_type == "Last" then -- Don't alter the original (i.e. parent's) fade-out.
+
+        clone:set_fade_in_length(crossfade_samp_round)
+        clone:set_fade_in_shape(fade_shape)
+        clone:set_fade_in_active(true)
+
       end
+  
+      -- Set the "Time Domain" for the clone; once a major SP bug is addressed by the Ardour devs,
+      -- "BeatTime" will ensure that child region's will adjust their positions accordingly
+      -- if changes to the Tempo Map are made, -and movement should be w/res to each SP.
+      clone:set_position_time_domain(1) -- 0 for AudioTime, 1 for BeatTime.
 
-      if first_reg_of_parent then -- Don't adjust (esp.) the 'Fade In' for ANY first (of a parent) region!
+      -- Finally, actually add this clone/child to the original, parent's playlist:
+      parent_pl:add_region(clone, Temporal.timepos_t(child_pos_new), 1, false)
+  
+    end
 
-        current_parent_id = parent_id
-        first_reg_of_parent = false -- Flip to false for the next (2nd) region...
+    if debug_pause and debug_pause_popup("SAC: Clone Children") then return end
 
-      else -- Only adjust *fade-ins* for now... -No longer going to adjust both 
-           -- (-which would be essentially pointless given how this script now handles overlaps):
-        audio_region:set_fade_in_length(crossfade_samp_round)
-        audio_region:set_fade_in_shape(ARDOUR.FadeShape[fade_shape]) -- Have to insert the string/name this way.
+    --------------------------------------------------------------------------------------------------------------------------
+    -------------------------------------------------- ERASE PARENT REGIONS --------------------------------------------------
+    --------------------------------------------------------------------------------------------------------------------------
 
-      end
+    -- And now erase the original parent regions via their 'region objects' saved in "parents":
+    for _, parent in ipairs(parents) do
+
+      local parent_reg = parent.parent_reg
+      local parent_pl = parent.parent_pl -- The playlist the parent belongs to.
+
+      parent_pl:remove_region(parent_reg)
 
     end
 
-    if debug_pause and debug_pause_popup("SAC: Fades Added") then return end
-
-    ------------------------------------------------------------------------------------------------------------------------
-    -------------------------------------------------- ADJUST TIME DOMAIN --------------------------------------------------
-    ------------------------------------------------------------------------------------------------------------------------
-
-    -- Flip all 'time domains' to BeatTime!  For now, this will be the 'standard' with this script...
-
-    for _, split_entry in ipairs(split_regions) do
-
-      local split_region = split_entry.split_region
-      split_region:set_position_time_domain(1) -- 0 for AudioTime, 1 for BeatTime. o___o ... ~FINALLY, some simple code! :)
-
-    end
-
-    if debug_pause and debug_pause_popup("SAC: Adjust Time Domain") then return end
+    if debug_pause and debug_pause_popup("SAC: Erase Parent Regions") then return end
 
   end
 
