@@ -1364,11 +1364,11 @@ function factory () return function ()
     if debug_pause and debug_pause_popup("SAC: Establish Parent Regions") then return end
 
     -------------------------------------------------------------------------------------------------------------------------------
-    -------------------------------------------------- ESTABLISH 'CHILD' REGIONS --------------------------------------------------
+    -------------------------------------------------- VIRTUALLY 'SPLIT' REGIONS --------------------------------------------------
     -------------------------------------------------------------------------------------------------------------------------------
 
-    -- This script will clone new "child" regions into existence soon.  But first we need to
-    -- collect and carefully manipulate all the relevant info for each...
+    -- This script will clone new "child" regions into existence soon.  But first we
+    -- need to collect and carefully manipulate all the relevant info for each...
 
     --[[----- COMMENTS ON AN ALTERNATIVE I'VE NOW ABANDONED: -----
             Now, why are we not using split_regions() over and over again upon *existing*, *live* regions?
@@ -1386,13 +1386,21 @@ function factory () return function ()
             As much as it bothers me that I have to now re-write this logic, it is what it is... :/
     --]]
 
-
     --                         -A division...       An example of the 'parent-child' relationship:
     --                               |
     --  Parent:  |                   v                         <-- Parent -->                                                         |
     -- Children: |    First Child    |        Child-2       |      Child-3      |         Child-4          | Child-5 |   Last Child   |
     -- Waveform: [----------TM-------|-TM-------------------|-TM----------------|-TM-----------------------|-TM------|-TM-------------]
     --                    ^ Notice here how we do not 'split' (/separate) in front of a *First Child's* TM.
+
+
+    -- No actual repositioning/trimming/etc. is occuring here (-yet-) of course...
+    -- -Just manipulating numbers and then putting them into the "children" table.
+    -- ...
+    -- .....
+    -- So, I eventually learned that trying to do all of this in one go is absolutely nightmarish to keep track of... -___-
+    -- So instead, I'm going to create and mutate the "child" regions in individual passes (similar the the previous code I attempted).
+    -- This will be easier to maintain for the future as well:
 
     -- Our main, child-data-containing table:
     local children = {}
@@ -1428,34 +1436,32 @@ function factory () return function ()
 
       for _, transient in user_transients do -- There will be *one child per TM*, so we can start a loop based on user_transients...
 
-        --[[
-                                  BASIC ORDER OF OPERATIONS HERE:
-
-                -No actual repositioning/trimming/etc. is occuring here of course.
-                -Just manipulating numbers and then putting them into the "children" table...
-
-            So, I eventually learned that doing all of this in one go is absolutely nightmarish to keep track of... -_______-
-          So instead, I'm going to mutate "children" in individual passes (similar the the previous code), like so...
-
-        ]]
-
         if user_transients[1] then -- Unique handling for 'first children'; ignore any previous child...
-
-          -------------------------------------------------------------------------------------
-          ------------------------- LOOP 1: Virtually 'Split' Regions -------------------------
-          -------------------------------------------------------------------------------------
           
-          --[[
+          --[[------- 'GOALS'/FLOW FOR THIS LOOP: -------
 
           1. Establish the first child's left-side start based on where its SP needs to be. -If no extension needed, leave it alone.
           2. Set its data as 'prev_child...' data.
-          3. Establish the next (middle) child's left-side start based on where its SP needs to be.
+          3. Establish the next (middle) child's left-side start based on where *its* SP needs to be.
             -This will serve as an imaginary 'split position'.
           4. Establish the previous child's *initial* length & end based on this imaginary 'split position'.
           5. Update the previous child's data in "children".
           6. Add the current child's data to "children".
           7. Set the current child's data as 'prev_child...' data.
-          (-Repeat steps 3-7 until all children of this parent are dealt-with (-skipping step 6 if current = final child).)
+          (-Repeat steps 3-7 until all children of this parent are dealt-with (-skipping step 7 if current = final child).)
+
+          ------- Some Definitions: -------
+
+          • "orig" in a field name stands for "original", and refers to information concerning the *earliest 'virtual' split position*.
+            In other words, by using the "orig" data, one should be able to reconstruct child regions that would perfectly match
+            the original parents, sample-for-sample (-even given earlier regions extending 'under' later ones).
+          • "new" fields refer to data that reflect the current position/length/etc. of a region, all of which depend on several
+            user-defined variable (e.g. misalign_percent).
+          • A 'child_end_...' field is the sample-distance from the beginning of the 'full/zero start' of a region
+            (-full possible extension left), to the end of what's actually visible as 'region waveform'.
+          • Any 'relative_...' field is also a "relative" sample-distance to this 'full/zero start' of a region.
+            This is helpful for future re-scanning logic (etc.) because, as opposed to using absolute sample positions,
+            regions can be moved around manually with relative amounts remaining (potentially) identical.
 
           --]]
 
@@ -1465,26 +1471,21 @@ function factory () return function ()
 
           -- A first child will have its position and 'start' established based on the parent's.
 
+          local child_type = "First"
+
           local child_pos_orig = parent_pos -- Keep.
           local child_len_orig = nil -- Will determine when we get to the next child...
           local child_start_orig = parent_start -- Keep.
           local child_end_orig = nil -- Will determine when we get to the next child...
-  
-          local child_pos_new = nil -- Will mutate shortly...
-          local child_len_new = nil  -- Will determine when we get to the next child...
-          local child_start_new = nil -- Will mutate shortly...
-          local child_end_new = nil -- Will determine when we get to the next child...
 
           local tm_to_gl_samp = get_discrepancy(transient) -- Returns the samp dist from TM to the nearest grid line (GL); negative means the TM is ahead.
           local tm_to_sp_samp = tm_to_gl_samp * misalign_frac -- Multiply by the user-defined 'misalignment' amount.
           local tm_to_sp_samp_round = round_samples(tm_to_sp_samp) -- Round it to the nearest whole sample.
-          --local sp_to_gl = tm_to_gl_samp - tm_to_sp_samp_round --- Calculate later in the repositioning/alignment loop! ------------------------------------
 
           local relative_tm = transient - child_pos_orig + child_start_orig
           local relative_sp = relative_tm - tm_to_sp_samp_round
           local relative_gl = relative_tm - tm_to_gl_samp
   
-          local child_type = "First"
           local safe_pos = transient - tm_to_sp_samp_round - min_before_sp_samp_round -- Establish the MINIMUM 'safe' position required for ultimately applying the SP.
           local safe_to_operate_on = true
           
@@ -1495,16 +1496,10 @@ function factory () return function ()
         
             -- Make sure there is enough space (-on the timeline AND in the region's waveform-) to extend backwards/left:
             if child_pos_orig >= start_extension_needed and child_start_orig >= start_extension_needed then
-  
-              child_pos_new = child_pos_orig - start_extension_needed
-              child_start_new = child_start_orig - start_extension_needed
-  
+              child_pos_orig = child_pos_orig - start_extension_needed
+              child_start_orig = child_start_orig - start_extension_needed
             else
-
-              child_pos_new = child_pos_orig -- Alt., could keep this nil? Hmm... -------------------
-              child_start_new = child_start_orig
               safe_to_operate_on = false -- Keep track of unsafe ones! ----------- Should skip these later, and add something in a popup! --------------
-
             end
   
           end
@@ -1516,35 +1511,29 @@ function factory () return function ()
 
             child_reg = nil, -- The exact 'region' object; will determine after cloning...
             child_id = nil, -- Same.
+            child_type = child_type,
 
             child_pos_orig = child_pos_orig,
-            child_len_orig = nil, -- Will determine the *initial value* with the next child...
+            child_len_orig = nil,
             child_start_orig = child_start_orig,
-            child_end_orig = nil, -- Same.
-            child_pos_new = child_pos_new,
-            child_len_new = nil, -- Same.
-            child_start_new = child_start_new,
-            child_end_new = nil, -- Same.
+            child_end_orig = nil,
+
+            child_pos_new = nil,
+            child_len_new = nil,
+            child_start_new = nil,
+            child_end_new = nil,
 
             misalign_frac = misalign_frac,
             relative_tm = relative_tm, -- Samp dist relative to the 'full-start-left-edge' of the region!
             relative_sp = relative_sp, -- Same.
             relative_gl = relative_gl, -- Same; should = relative_sp when the child is 'virtually' aligned to the grid, later.
 
-            child_type = child_type,
             safe_to_operate_on = safe_to_operate_on
           }
 
-          -- Now, establish this first child as the *previous* child processed:
+          -- Now, establish this first child's data (-just pos and start needed-) as the *previous* child's data:
           prev_child_pos_orig = child_pos_orig
-          prev_child_len_orig = child_len_orig
           prev_child_start_orig = child_start_orig
-          prev_child_end_orig = child_end_orig
-
-          prev_child_pos_new = child_pos_new
-          prev_child_len_new = child_len_new
-          prev_child_start_new = child_start_new
-          prev_child_end_new = child_end_new
 
         elseif not user_transients[user_trans_total] then -- I.E. not the last child region...
 
@@ -1552,15 +1541,12 @@ function factory () return function ()
           ------------------------- MIDDLE CHILD -------------------------
           ----------------------------------------------------------------
 
+          local child_type = "Middle"
+
           local child_pos_orig = transient - protect_before_tm_samp_round - crossfade_samp_round -- Initial estimate.
           local child_len_orig = nil -- Determined w/ next child.
           local child_start_orig = child_pos_orig - parent_full_pos -- Initial estimate.
           local child_end_orig = nil -- Determined w/ next child.
-  
-          local child_pos_new = nil -- Mutated in a moment...
-          local child_len_new = nil -- Determined w/ next child.
-          local child_start_new = nil -- Mutated in a moment...
-          local child_end_new = nil -- Determined w/ next child.
 
           local tm_to_gl_samp = get_discrepancy(transient)
           local tm_to_sp_samp = tm_to_gl_samp * misalign_frac
@@ -1570,25 +1556,16 @@ function factory () return function ()
           local relative_sp = relative_tm - tm_to_sp_samp_round
           local relative_gl = relative_tm - tm_to_gl_samp
   
-          local child_type = "Middle"
           local safe_pos = transient - tm_to_sp_samp_round - min_before_sp_samp_round
-          local safe_to_operate_on = true -- No need to mutate this further for middle and final children!
-          
-          -- Again, this portion just deals with extending the left-side starting position of the current (-a middle-) child:
+
           if safe_pos < child_pos_orig then -- Have to extend the left-side of the region!
 
-            -- Calculate how much extra length (in samples) we need to extend the start/left-side of the region by:
             local start_extension_needed = child_pos_orig - safe_pos
   
-            child_pos_new = child_pos_orig - start_extension_needed
-            child_start_new = child_start_orig - start_extension_needed
+            child_pos_orig = child_pos_orig - start_extension_needed
+            child_start_orig = child_start_orig - start_extension_needed
   
-          else -- No extension needed (-at least for right now)!
-
-            child_pos_new = child_pos_orig
-            child_start_new = child_start_orig
-
-          end
+          end -- No extension needed, at least for right now (-only later if there's a gap between two children).
   
           children[#children + 1] = {
             parent_id = parent_id,
@@ -1597,48 +1574,38 @@ function factory () return function ()
 
             child_reg = nil,
             child_id = nil,
+            child_type = child_type,
 
             child_pos_orig = child_pos_orig,
             child_len_orig = child_len_orig,
             child_start_orig = child_start_orig,
             child_end_orig = child_end_orig,
-            child_pos_new = child_pos_new,
-            child_len_new = child_len_new,
-            child_start_new = child_start_new,
-            child_end_new = child_end_new,
+
+            child_pos_new = nil,
+            child_len_new = nil,
+            child_start_new = nil,
+            child_end_new = nil,
 
             misalign_frac = misalign_frac,
             relative_tm = relative_tm,
             relative_sp = relative_sp,
             relative_gl = relative_gl,
 
-            child_type = child_type,
-            safe_to_operate_on = safe_to_operate_on
+            safe_to_operate_on = true -- Should ALWAYS be "safe" (to place a SP) for middle & final children.
           }
 
           -- Now determine/mutate the previous child's length & end data:
-          prev_child_len_orig = child_pos_new - prev_child_pos_new -- orig = original, which reflects the earliest virtual 'split' position.
-          prev_child_len_new = prev_child_len_orig -- Only THESE "new" ones can/should mutate later in the 'overlaps' loop...
-          prev_child_end_orig = prev_child_start_new + prev_child_len_orig
-          prev_child_end_new = prev_child_end_orig
+          prev_child_len_orig = child_pos_orig - prev_child_pos_orig -- orig = original, which reflects the earliest virtual 'split' position.
+          prev_child_end_orig = prev_child_start_orig + prev_child_len_orig
 
           -- Update the relevant lengths/ends in the previous child...
-          -- Using [#children - 1] should now point to the previous one: ----------------------------------------------
+          -- Using [#children - 1] should now point to the previous one: ---------------------------------------------- Yes?
           children[#children - 1].child_len_orig = prev_child_len_orig
           children[#children - 1].child_end_orig = prev_child_end_orig
-          children[#children - 1].child_len_new = prev_child_len_new
-          children[#children - 1].child_end_new = prev_child_end_new
 
-          -- Now, establish this current, middle child as the *previous* child processed:
+          -- Establish prev_child... data:
           prev_child_pos_orig = child_pos_orig
-          prev_child_len_orig = child_len_orig
           prev_child_start_orig = child_start_orig
-          prev_child_end_orig = child_end_orig
-
-          prev_child_pos_new = child_pos_new
-          prev_child_len_new = child_len_new
-          prev_child_start_new = child_start_new
-          prev_child_end_new = child_end_new
 
         else -- For a last/final child of a parent region...
 
@@ -1649,15 +1616,12 @@ function factory () return function ()
           -- A last child will have its length and end established based on the parent's.
           -- We'll also adjust the end and length of the previous child.
 
+          local child_type = "Last"
+
           local child_pos_orig = transient - protect_before_tm_samp_round - crossfade_samp_round -- Initial estimates...
           local child_len_orig = parent_pos + parent_len - child_pos_orig
           local child_start_orig = child_pos_orig - parent_full_pos
-          local child_end_orig = child_len_orig + child_start_orig
-
-          local child_pos_new = nil -- Mutated in a moment...
-          local child_len_new = nil
-          local child_start_new = nil
-          local child_end_new = nil
+          local child_end_orig = child_start_orig + child_len_orig
 
           local tm_to_gl_samp = get_discrepancy(transient)
           local tm_to_sp_samp = tm_to_gl_samp * misalign_frac
@@ -1667,26 +1631,16 @@ function factory () return function ()
           local relative_sp = relative_tm - tm_to_sp_samp_round
           local relative_gl = relative_tm - tm_to_gl_samp
 
-          local child_type = "Last"
           local safe_pos = transient - tm_to_sp_samp_round - min_before_sp_samp_round
-          local safe_to_operate_on = true -- Always true here.
 
-          if safe_pos < child_pos_orig then -- Have to extend the left-side of the region!
+          if safe_pos < child_pos_orig then
 
-            -- Calculate how much extra length (in samples) we need to extend the start/left-side of the region by:
             local start_extension_needed = child_pos_orig - safe_pos
 
-            child_pos_new = child_pos_orig - start_extension_needed
-            child_len_new = child_len_orig + start_extension_needed
-            child_start_new = child_start_orig - start_extension_needed
-            child_end_new = child_end_orig -- Not affected here, by start_extension_needed.
-
-          else -- No extension needed (-at least for right now)!
-
-            child_pos_new = child_pos_orig
-            child_len_new = child_len_orig
-            child_start_new = child_start_orig
-            child_end_new = child_end_orig
+            child_pos_orig = child_pos_orig - start_extension_needed
+            child_len_orig = child_len_orig + start_extension_needed
+            child_start_orig = child_start_orig - start_extension_needed
+            -- child_end_orig is not affected here, by start_extension_needed.
 
           end
 
@@ -1697,37 +1651,32 @@ function factory () return function ()
 
             child_reg = nil,
             child_id = nil,
+            child_type = child_type,
 
             child_pos_orig = child_pos_orig,
             child_len_orig = child_len_orig,
             child_start_orig = child_start_orig,
             child_end_orig = child_end_orig,
-            child_pos_new = child_pos_new,
-            child_len_new = child_len_new,
-            child_start_new = child_start_new,
-            child_end_new = child_end_new,
+
+            child_pos_new = nil,
+            child_len_new = nil,
+            child_start_new = nil,
+            child_end_new = nil,
 
             misalign_frac = misalign_frac,
             relative_tm = relative_tm,
             relative_sp = relative_sp,
             relative_gl = relative_gl,
 
-            child_type = child_type,
-            safe_to_operate_on = safe_to_operate_on
+            safe_to_operate_on = true
           }
 
-          -- Now determine/mutate the previous child's length & end data:
-          prev_child_len_orig = child_pos_new - prev_child_pos_new -- orig = original, which reflects the earliest virtual 'split' position.
-          prev_child_len_new = prev_child_len_orig -- Only THESE "new" ones can/should mutate later in the 'overlaps' loop...
-          prev_child_end_orig = prev_child_start_new + prev_child_len_new
-          prev_child_end_new = prev_child_end_orig
+          -- Determine & mutate the previous child's length & end data:
+          prev_child_len_orig = child_pos_orig - prev_child_pos_orig
+          prev_child_end_orig = prev_child_start_orig + prev_child_len_orig
 
-          -- Update the relevant lengths/ends in the previous child...
-          -- Using [#children - 1] should now point to the previous one: ----------------------------------------------
           children[#children - 1].child_len_orig = prev_child_len_orig
           children[#children - 1].child_end_orig = prev_child_end_orig
-          children[#children - 1].child_len_new = prev_child_len_new
-          children[#children - 1].child_end_new = prev_child_end_new
 
           end
 
@@ -1743,8 +1692,12 @@ function factory () return function ()
     -------------------------------------------------- VIRTUALLY ALIGN SPs to GLs --------------------------------------------------
     --------------------------------------------------------------------------------------------------------------------------------
 
+    --[[------- 'GOALS'/FLOW FOR THIS LOOP: -------
+
     -- 1. Adjust the positional data for each child in "children" based on how it must move to align its SP with the nearest GL.
     -- 2. Update the child's data in "children".
+
+    --]]
 
     for _, child in ipairs(children) do
 
@@ -1771,7 +1724,7 @@ function factory () return function ()
     -- if, say, 'Manual Layering' is currently active. -Also, is that a universal DAW thing?  That would (maybe?) suck if so... -___-
     -- Many things to consider!
 
-    --[[
+    --[[------- 'GOALS'/FLOW FOR THIS LOOP: -------
 
     1. Establish any first child (of a parent) data as 'prev_child...' data, but don't mutate anything yet.
     2. Adjust the next child's front-end, if necessary, to cover a potential gap between it and the previous child. -------------
@@ -1789,8 +1742,8 @@ function factory () return function ()
 
       local child_type = child.child_type
 
-      if child_type ~= "First" then
-
+      if child_type ~= "First" then -- For each first child, ONLY set it as the previous one (via prev_child = child below)
+                                    -- and manipulate its "new" length (& end) during *the next region's* processing...
         local child_pos_new = child.child_pos_new
         local child_len_new = child.child_len_new
         local child_start_new = child.child_start_new
