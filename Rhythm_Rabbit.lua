@@ -340,99 +340,122 @@ function factory () return function ()
 
   end
 
-  -- A function to take a transient marker (-which here is just a timeline location in *"absolute"* samples) and
+  -- A function to take a (transient) marker (-which here is just a timeline location in *"absolute"* samples) and
   -- return the nearest two grid lines, *as defined by whatever grid the user has activated in the DAW/editor currently*:
-  local function get_nearest_grid_lines(transient, prim_gl_code, sec_gl_code)
+  local function get_nearest_grid_lines(marker, prim_gl_code, sec_gl_code)
 
-    local gl_in_use = true -- To keep track of whether or not grid lines are 'active' in the editor.
+    local unable_to_process = false -- To keep track of whether or not grid lines are 'active' in the editor (yet required).
     local bars_in_use = false
 
-    local closest_gl_type -- This 
+    local prim_grid_divisions = nil
+    local prim_bar_mod = nil
+    local prim_beat_div = nil
 
-    local primary_grid_divisions
-    local primary_bar_mod
-    local primary_beat_div
+    local sec_grid_divisions = nil
+    local sec_bar_mod = nil
+    local sec_beat_div = nil
 
-    local secondary_grid_divisions
-    local secondary_bar_mod
-    local secondary_beat_div_secondary
+    if prim_gl_code == "current_gl" then
 
-    if gl_primary == "current_gl" then
-      primary_grid_divisions = Editor:get_grid_beat_divisions(Editor:grid_type()) -- Use the *current, visible* grid lines.
-      primary_bar_mod = grid_divisions == -1 and 1 or 0 -- -1 (-> 1) implies Bars (not other divisions) are currently visible.
+      prim_grid_divisions = Editor:get_grid_beat_divisions(Editor:grid_type()) -- Use the *current, visible* grid lines.
+      prim_bar_mod = prim_grid_divisions == -1 and 1 or 0 -- -1 -> 1 implies *just BARS* (-not any other divisions/lines) are currently in-use/visible.
+      prim_beat_div = prim_bar_mod == 1 and 1 or prim_grid_divisions -- Use an essentially meaningless "1" if *bars* are in use.
+
+      if prim_grid_divisions == 0 then -- This just means that no current grid lines are shown (but desired).
+        unable_to_process = true -------------------------- Handle via popup?
+      end
+
     else
-      primary_grid_divisions = get_beat_div_code(prim_gl_code)
+
+      prim_grid_divisions = prim_gl_code -- Establish the (primary) input "code" as prim_grid_divisions.
+      prim_bar_mod = prim_grid_divisions == -1 and 1 or 0 -- And do the same mutations as above...
+      prim_beat_div = prim_bar_mod == 1 and 1 or prim_grid_divisions
+
     end
 
+    -- Now establish values specific to the secondary grid choice, if any:
+    if sec_gl_code ~= "none" then
 
+      sec_grid_divisions = sec_gl_code -- Establish the (primary) input "code" as prim_grid_divisions.
+      sec_bar_mod = sec_grid_divisions == -1 and 1 or 0 -- Again, 1 implies bars; do the same mutations as above...
+      sec_beat_div = sec_bar_mod == 1 and 1 or sec_grid_divisions
 
-    primary_bar_mod = grid_divisions == -1 and 1 or 0 -- -1 (-> 1) implies Bars (not other divisions) are currently visible.
-    beat_div_primary = grid_divisions > 0 and grid_divisions or 1 -- Will prevent Bars
-
-    if bar_mod_primary == 1 then
-      bars_in_use = true
-    end
-
-    if grid_divisions == 0 then -- This just means that no current grid lines are shown.
-      gl_in_use = false
-      print("No visible grid lines in use!") ------------ debug -------------- TO-DO: Must Handle via Popup!(?)
-    end
-
-
-
-    local grid_divisions = gl_primary
-
-    bar_mod = 0 -- Im
-    -- Handle any other type of desired grid lines.
-
-
-
-    if gl_secondary ~= "none" then
-      -- Handle any type of desired grid lines.
     end
 
     local map = Temporal.TempoMap.read()
-
-    local transient_sc_pos = map:superclock_at(Temporal.timepos_t(transient)) -- Establish the absolute(?) "superclock" position of the given transient. ---------------
+    local marker_sc_pos = map:superclock_at(Temporal.timepos_t(marker)) -- Establish the absolute(?) "superclock" position of the given transient. ---------------
     local search_range = Temporal.superclock_ticks_per_second() * 2 -- Establishes a *2-second* search-range before and after the input transient marker. ------------- Long enough?
 
-     -- Establish the REQUIRED *TempoMapPoints() objects* to feed into grid(); these will
-     -- be filled with our relevant "points" (i.e. grid lines) within the given search_range:
-    local nearest_grid_lines_primary = Temporal.TempoMapPoints()
-    local nearest_grid_lines_secondary = Temporal.TempoMapPoints()
+    local prim_gl_perf_match = false -- For explicitly keeping-track of situations where the input transient position exactly == a GL's.
+    local nearest_prim_gl_before = nil
+    local nearest_prim_gl_after = nil
 
-    -- "math.max(0, region_sc - search_range)" -to avoid negative values (-will use 0 if necessary):
-    map:grid(nearest_grid_lines_primary, math.max(0, transient_sc_pos - search_range), transient_sc_pos + search_range, bar_mod_primary, beat_div_primary)
-    map:grid(nearest_grid_lines_secondary, math.max(0, transient_sc_pos - search_range), transient_sc_pos + search_range, bar_mod_secondary, beat_div_secondary)
+    local sec_gl_perf_match = false
+    local nearest_sec_gl_before = nil
+    local nearest_sec_gl_after = nil
 
-    local perf_match = false -- For explicitly keeping-track of situations where the input transient position exactly == a grid_line's.
-    local nearest_grid_line_before = nil
-    local nearest_grid_line_after = nil
+    if not unable_to_process then -- (-Otherwise, all returned values will be nil, and unable_to_process will be false.)
 
-    for i = 0, nearest_grid_lines:size() - 1 do -- Iterate through whatever's now in the "nearest_grid_lines" list, as returned by a use of grid()...
-                                                -- Subtract by 1 because it's starting with 0.
-      local grid_line = nearest_grid_lines:at(i):sample(sample_rate) -- Convert location of entry in nearest_grid_lines to samples.
+      if prim_grid_divisions then -- Process w/res to the primary grid choice...
 
-      if grid_line == transient then -- Will likely be more common *after* a 'global' (-or esp. a 'granular') alignment operation has taken place.
-        perf_match = true
-        nearest_grid_line_before = grid_line -- Not techincally 'before', but I'd rather return something that's not nil.
-      elseif grid_line <= transient then
-        nearest_grid_line_before = grid_line -- Keep mutating this until the last, closest (before) grid_line...
-      else
-        nearest_grid_line_after = grid_line
-        break -- Immediately stop looking(!); all other, later grid lines are irrelevant now.
+        -- Establish the REQUIRED *TempoMapPoints() object* to feed into grid(); this will
+        -- be filled with our relevant "points" (i.e. grid lines) within the given search_range:
+        local nearest_prim_gls = Temporal.TempoMapPoints()
+        -- Use "math.max(0, marker_sc_pos - search_range)" to avoid a potentially negative position:
+        map:grid(nearest_prim_gls, math.max(0, marker_sc_pos - search_range), marker_sc_pos + search_range, prim_bar_mod, prim_beat_div)
+
+        for i = 0, nearest_prim_gls:size() - 1 do -- Iterate through whatever's now in the "nearest_prim_gls" list, as returned by the use of grid()...
+                                                  -- Subtract by 1 because it's starting with 0.
+          local grid_line = nearest_prim_gls:at(i):sample(sample_rate) -- Convert location of entry in nearest_grid_lines to samples.
+
+          if grid_line == marker then -- Will likely be more common *after* a 'global' (-or esp. a 'granular') alignment operation has taken place.
+            prim_gl_perf_match = true
+            nearest_prim_gl_before = grid_line -- Not techincally 'before', but I'd rather return something that's not nil.
+          elseif grid_line <= marker then
+            nearest_prim_gl_before = grid_line -- Keep mutating this until the last, closest (before) grid_line...
+          else
+            nearest_prim_gl_after = grid_line
+            break -- Immediately stop looking(!); all other, later grid lines are irrelevant now.
+          end
+
+        end
+
+      end
+
+      if sec_grid_divisions then -- Now repeat for the secondary grid choice, if any...
+
+        local nearest_sec_gls = Temporal.TempoMapPoints()
+        map:grid(nearest_sec_gls, math.max(0, marker_sc_pos - search_range), marker_sc_pos + search_range, sec_bar_mod, sec_beat_div)
+
+        for i = 0, nearest_sec_gls:size() - 1 do
+
+          local grid_line = nearest_sec_gls:at(i):sample(sample_rate)
+
+          if grid_line == marker then
+            sec_gl_perf_match = true
+            nearest_sec_gl_before = grid_line
+          elseif grid_line <= marker then
+            nearest_sec_gl_before = grid_line
+          else
+            nearest_sec_gl_after = grid_line
+            break -- Again, break immediately once the nearest/first "after" one is found.
+          end
+
+        end
+
       end
 
     end
 
-    --return perf_match, closest_gl_type, nearest_grid_line_before, nearest_grid_line_after -- Former! -----------------
-
     return prim_gl_perf_match, -- Still a bit more convenient for downstream logic (e.g. in get_discrepancy)...
            nearest_prim_gl_before,
            nearest_prim_gl_after,
+
            sec_gl_perf_match, -- Same.
            nearest_sec_gl_before,
-           nearest_sec_gl_after
+           nearest_sec_gl_after,
+
+           unable_to_process
 
   end
 
