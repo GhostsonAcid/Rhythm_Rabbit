@@ -1454,6 +1454,7 @@ function factory () return function ()
     local multi_tm_regions_counter = 0 -- Need to detect if at least one selected region has *multiple TMs*. -Otherwise,
                                        -- no splitting can take place! -> Then recommend to use 'Adjust Alignment' or w/e.
     local some_region_locked = false
+    local unable_to_process = false -- Used for checking if *current/visible* grid lines are desired to be used, yet nonexistent.
 
     -- Initial checks:
     for region in sel.regions:regionlist ():iter () do
@@ -1621,6 +1622,14 @@ function factory () return function ()
       local grid_lines_primary_choice = split_align_cross_result["grid_lines_primary"]
       prim_gl_code = get_beat_div_code(grid_lines_primary_choice) -- Convert to a usable number code (or string (e.g. "current_gl"))...
 
+      -- Now check if there are any current/visible grid lines, if that's what was desired:
+      if prim_gl_code == "current_gl" then
+        prim_grid_divisions = Editor:get_grid_beat_divisions(Editor:grid_type()) -- Use the *current, visible* grid lines.
+        if prim_grid_divisions == 0 then
+          unable_to_process = true
+        end
+      end
+
       local grid_lines_secondary_choice = split_align_cross_result["grid_lines_secondary"]
       sec_gl_code = get_beat_div_code(grid_lines_secondary_choice) -- Same.
 
@@ -1643,6 +1652,23 @@ function factory () return function ()
     -------------------------------------------------------------------------------------------------------------------
     -------------------------------------------------- INITIAL SETUP --------------------------------------------------
     -------------------------------------------------------------------------------------------------------------------
+
+    if unable_to_process then
+
+      LuaDialog.Message(
+        "No grid lines active!",
+        string.format(
+          "If you would like to use the current grid as\n" ..
+          "your primary grid reference, then please ensure\n" .. 
+          "that \"No Grid\" is not selected in the Editor."
+        ),
+        LuaDialog.MessageType.Info,
+        LuaDialog.ButtonType.Close
+      ):run()
+
+      return
+
+    end
 
     -- Unlock locked regions, if necessary:
     if some_region_locked then
