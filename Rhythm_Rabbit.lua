@@ -460,7 +460,6 @@ function factory () return function ()
           nearest_sec_gl_after = get_nearest_grid_lines(marker, prim_gl_code, sec_gl_code) ------------------------
 
     if prim_gl_perf_match then -- Do nothing for perfect matches (-will return 0 for discrepancy)...
-      prim_gl_discrep = 0
       closest_gl_type = prim_gl_code -- Set
     else
 
@@ -479,7 +478,6 @@ function factory () return function ()
     if not closest_gl_type then -- Just skip this next block if the primary grid is already perfectly aligned to this marker/transient.
 
       if sec_gl_perf_match then -- Do nothing for perfect matches (-will return 0 for discrepancy)...
-        sec_gl_discrep = 0
         closest_gl_type = sec_gl_code -- Set
       else
   
@@ -499,25 +497,26 @@ function factory () return function ()
 
     if not closest_gl_type then -- Re-check if closest_gl_type has been established yet... -If not, then proceed...
 
-      discrepancy = math.min(prim_gl_discrep, sec_gl_discrep) -- Detemine the 'winning' (i.e. minimum) "discrepancy" value.
+      -- Establish the 'winning' (i.e. minimum) "discrepancy" value:
+      discrepancy = math.min(prim_gl_discrep, sec_gl_discrep)
 
-      -- Establish the "winning" data:
+      -- And then mutute (the rest of) the data accordingly:
       if discrepancy == prim_gl_discrep then
         closest_gl_type = prim_gl_code
         if prim_gl_closest_dist_is_after then
           discrepancy = discrepancy * -1 -- Now mutate to a *negative* value IF the "after" value was the lesser one: (-See notes in the get_trans_analysis function... maybe.) ----------
         end
-      elseif discrepancy == sec_gl_discrep then -- Being explicit.(?)
+      elseif discrepancy == sec_gl_discrep then -- Being explicit.
         closest_gl_type = sec_gl_code
-        if prim_gl_closest_dist_is_after then
+        if sec_gl_closest_dist_is_after then
           discrepancy = discrepancy * -1
         end
       end
 
     end
 
-    return discrepancy, closest_gl_type -- Should now return the discrepancy, as well as the specific 'type' of GL the transient/marker is closest to.
-
+    return discrepancy, closest_gl_type -- Will now return the discrepancy, as well as the specific 'type'
+                                        -- of GLs (-via its "code"-) the transient/marker is closest to.
   end
 
   local function get_trans_analysis(regions)
