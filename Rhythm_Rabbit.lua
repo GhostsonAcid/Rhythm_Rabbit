@@ -32,7 +32,7 @@ function factory () return function ()
   -- This list here should ultimately contain ALL user-definable values/defaults/settings (-for easiest access):
 
   -- 'Analyze Transients'-related:
-  local near_perf_match_thresh_ms = 0.23 -- A value in ms(!); rounds to 10 samples @ 44100 SR, and 11 samples @ 48000; -too little? -too much? Hmm...
+  local near_perf_match_thresh_ms = 0.23 -- A value in ms(!); 0.23ms rounds to 10 samples @ 44100 SR, and 11 samples @ 48000; -too little? -too much? Hmm...
 
   -- Mark Transients related:
   -- Establish a length of time where if a detected trans. marker is this close to an existing one, we won't create one there.  
@@ -51,6 +51,12 @@ function factory () return function ()
   -- overlap 'crossfades', you never really have to worry about extending/altering the length of the earlier region:
   local earlier_reg_extra_after_sp_ms = 100 -- 1/10 of a second.
 
+  -- Changes to these are unlikley, but I'll still put them here for potential convenience...
+  -- These set the defaults used for the "Primary" and "Secondary" 'alignment target' grids.  If desired,
+  -- scroll down to a relevant dd-menu for a complete list of possible options (e.g. "03: 1/8 Note"):
+  local grid_lines_primary = "00: The current, visible grid lines"
+  local grid_lines_secondary = "00: None"
+
   -- 'Granular Alignment'-related:
   -- The default percentage used for the "off-ness" value:
   local misalign_percent = 10 -- (-An arbitrary -250 to +250 is the 'acceptable range'.)
@@ -59,10 +65,11 @@ function factory () return function ()
   -- ms amount to overlap and 'cross-fade' regions by:
   local crossfade_ms = 10 -- Value in ms.
 
-  -- Either: FadeLinear, FadeConstantPower, FadeSymmetric, FadeSlow, or FadeFast.
-  -- -Probably don't include alternatives as dd-menu items? Hmm... -------------------------
-  --local fade_shape_same_audio = "FadeLinear"
-  --local fade_shape_diff_audio = "FadeConstantPower"
+  -- Either: FadeLinear, FadeConstantPower, FadeSymmetric, FadeSlow, or FadeFast, or in this case...
+  -- "1: Linear", "2: Constant Power", "3: Symmetric", "4: Slow", or "5: Fast"...
+  -- For now, I'm just going to have one, universal option for fading (-as opposed to trying to differentiate
+  -- between situations where the child regions line-up so closely that FadeLinear is preferable):
+  local fade_shape = "2: Constant Power"
 
   --------------------------------------------------------------------------------------------------
   ------------------------- Convert User/Default Settings To Usable Values -------------------------
@@ -70,7 +77,7 @@ function factory () return function ()
 
   local sample_rate = Session:nominal_sample_rate()
 
-  local function round_samples(value) -- A function to ensure that sample values are whole numbers.
+  local function round_samples(value) -- A function to ensure that sample values are *whole numbers*.
     return value >= 0
         and math.floor(value + 0.5)
         or math.ceil(value - 0.5)
@@ -90,6 +97,9 @@ function factory () return function ()
 
   local earlier_reg_extra_after_sp_samp = (earlier_reg_extra_after_sp_ms / 1000) * sample_rate
   local earlier_reg_extra_after_sp_samp_round = round_samples(earlier_reg_extra_after_sp_samp)
+
+  local prim_gl_code -- These will mutate later to an ardour-usable number "code" for each grid chosen to align to...
+  local sec_gl_code
 
   local misalign_frac = misalign_percent / 100 -- Will mutate later if necessary; max. range = -2.50 to +2.50. ----------- Not really needed up here (-not yet at least).
 
@@ -116,9 +126,6 @@ function factory () return function ()
       return false -- User hit OK; this will allow the script to continue as normal.
     end
   end
-
-  local grid_type = Editor:grid_type()
-  local grid_divisions = Editor:get_grid_beat_divisions(grid_type) -------------------------------------------------
 
   local sel = Editor:get_selection()
   local region_list = sel and sel.regions and sel.regions:regionlist() --------------------------------------
@@ -148,9 +155,83 @@ function factory () return function ()
     end
   end
 
-  ------------------------------------------------------------------------------
-  ------------------------- Establish Global Functions -------------------------
-  ------------------------------------------------------------------------------
+  -------------------------------------------------------------------------------------
+  ------------------------- Establish Global Data & Functions -------------------------
+  -------------------------------------------------------------------------------------
+
+  -- Function to 'normalize' a given path: ----------------------------------------------------- Need? I don't think so...
+  local function normalize_path(path)
+    return path:gsub("\\", "/"):gsub("/+", "/"):gsub("^%./", ""):gsub("/$", "")
+  end
+
+  local orig_session = Session:path()
+  local orig_snapshot = Session:snap_name()
+
+  -- A function to split a given TSV line into a table of fields, preserving empty/trailing values: ----------------------------------
+  local function split_tsv(line)
+    local fields = {}
+    local i = 1
+    for field in line:gmatch("([^\t]*)\t?") do
+      fields[i] = field
+      i = i + 1
+    end
+    return fields
+  end
+
+  local local_snapshot_name = Session:snap_name():gsub("[%c%p%s]", "_") ----------------------------------
+  local tsv_path = ARDOUR.LuaAPI.build_filename(Session:path(), "RhythmFox_IDs_(" .. local_snapshot_name .. ").tsv")
+
+  -- Function to apply TSV entries/changes to disk:
+  local function flush_tsv(tsv_entries)
+
+    local file_write = io.open(tsv_path, "w")
+
+    if not file_write then
+      debug_print("flush_tsv: Failed to open the local TSV for writing!") ----------------------------------
+      return
+    end
+
+    -- Construct a header for TSV1 (-just for better readability when/if someone views it)...
+    -- Included here is a brief description of each field in TSV1 (-for similar summary descriptions for the fields used in *TSV2*, go to line ~1900):
+    local tsv_header = table.concat({
+      "region_id", -- 1; Region's id.
+      "region_type", -- 2; "Child", "Parent", or "ProtectedParent" -------------------------- The idea is to have parents that are flagged to NOT be split, unless we warn the user and they approve of splitting.(?)
+      "parent_id", -- 3; Parent's original info, or "0"...
+      "parent_pos", -- 4
+      "child_type", -- 5; "First", "Middle", "Last", or "Irrelevant" if a Parent.
+      "pos_orig", -- 6; Original positional/trim/etc. data...
+      "len_orig", -- 7
+      "start_orig", -- 8
+      "end_orig", -- 9
+      "pos_new", -- 10; Last-saved positional/trim/etc. data...
+      "len_new", -- 11
+      "start_new", -- 12
+      "end_new", -- 13
+      "misalign_frac", -- 14; All "0" if a Parent...
+      "relative_tm", -- 15
+      "relative_sp", -- 16; should not be 0, though, if a Parent?
+      "relative_gl", -- 17
+      "safe_to_operate_on" -- 18
+    }, "\t")
+
+    -- Write the header + a gap:
+    file_write:write(tsv_header .. "\n\n")
+
+    -- Write each entry followed by a gap only if the parent changes...
+    -- I prefer including gaps these gaps for easier readability:
+    for _, row in ipairs(tsv_entries) do
+      file_write:write(row.text .. "\n") -- Go to just the next line for each adjacent/related child region.
+    
+      local is_last_child = row.region_type == "Child" and row.child_type == "Last"
+      local is_parent = row.region_type == "Parent" or row.region_type == "ProtectedParent"
+    
+      if is_last_child or is_parent then -- But add an EXTRA line/space/gap *after* Last regions, or 'isolated' Parent regions.
+        file_write:write("\n")
+      end
+    end
+
+    file_write:close()
+  end
 
   local function differentiate_transients(region)
 
@@ -209,26 +290,120 @@ function factory () return function ()
 
   end
 
+    -- I thought it'd be nicer to just keep my own, easier-to-read terms (e.g. "1-4" instead of just "1")
+  -- and then convert them to ardour-usable 'codes' like so, when necessary:
+  local function get_beat_div_code(grid_type)
+
+    local ardour_beat_div_code = nil
+
+    if grid_type == "bar" then
+      ardour_beat_div_code = -1
+    elseif grid_type == "current_gl" then
+      ardour_beat_div_code = "current_gl"
+    elseif grid_type == "none" then
+      ardour_beat_div_code = "none"
+    elseif grid_type == "1-4" then
+      ardour_beat_div_code = 1
+    elseif grid_type == "1-8" then
+      ardour_beat_div_code = 2
+    elseif grid_type == "1-16" then
+      ardour_beat_div_code = 4
+    elseif grid_type == "1-32" then
+      ardour_beat_div_code = 8
+    elseif grid_type == "1-64" then
+      ardour_beat_div_code = 16
+    elseif grid_type == "1-128" then
+      ardour_beat_div_code = 32
+    elseif grid_type == "1-3" then
+      ardour_beat_div_code = 3
+    elseif grid_type == "1-6" then
+      ardour_beat_div_code = 6
+    elseif grid_type == "1-12" then
+      ardour_beat_div_code = 12
+    elseif grid_type == "1-24" then
+      ardour_beat_div_code = 24
+    elseif grid_type == "1-5" then
+      ardour_beat_div_code = 5
+    elseif grid_type == "1-10" then
+      ardour_beat_div_code = 10
+    elseif grid_type == "1-20" then
+      ardour_beat_div_code = 20
+    elseif grid_type == "1-7" then
+      ardour_beat_div_code = 7
+    elseif grid_type == "1-14" then
+      ardour_beat_div_code = 14
+    elseif grid_type == "1-28" then
+      ardour_beat_div_code = 28
+    end
+
+    return ardour_beat_div_code
+
+  end
+
   -- A function to take a transient marker (-which here is just a timeline location in *"absolute"* samples) and
   -- return the nearest two grid lines, *as defined by whatever grid the user has activated in the DAW/editor currently*:
-  local function get_nearest_grid_lines(transient)
+  local function get_nearest_grid_lines(transient, gl_primary, gl_secondary)
 
-    local bar_mod = grid_divisions == -1 and 1 or 0 ----------------------------------------
-    local beat_div = grid_divisions > 0 and grid_divisions or 1
+    local gl_in_use = true -- To keep track of whether or not grid lines are 'active' in the editor.
+    local bars_in_use = false
 
-    if grid_divisions == 0 then
-        --print("-Unsupported grid type!") ---------------------- debug! -Need at all? ----------------------------- TO-DO: Must Handle via Popup!(?)
-        return
+    local closest_gl_type -- This 
+
+    local primary_grid_divisions
+    local primary_bar_mod
+    local primary_beat_div
+
+    local secondary_grid_divisions
+    local secondary_bar_mod
+    local secondary_beat_div_secondary
+
+    if gl_primary == "current_gl" then
+      primary_grid_divisions = Editor:get_grid_beat_divisions(Editor:grid_type()) -- Use the *current, visible* grid lines.
+      primary_bar_mod = grid_divisions == -1 and 1 or 0 -- -1 (-> 1) implies Bars (not other divisions) are currently visible.
+    else
+      primary_grid_divisions = get_beat_div_code(gl_primary)
+    end
+
+
+
+    primary_bar_mod = grid_divisions == -1 and 1 or 0 -- -1 (-> 1) implies Bars (not other divisions) are currently visible.
+    beat_div_primary = grid_divisions > 0 and grid_divisions or 1 -- Will prevent Bars
+
+    if bar_mod_primary == 1 then
+      bars_in_use = true
+    end
+
+    if grid_divisions == 0 then -- This just means that no current grid lines are shown.
+      gl_in_use = false
+      print("No visible grid lines in use!") ------------ debug -------------- TO-DO: Must Handle via Popup!(?)
+    end
+
+
+
+    local grid_divisions = gl_primary
+
+    bar_mod = 0 -- Im
+    -- Handle any other type of desired grid lines.
+
+
+
+    if gl_secondary ~= "none" then
+      -- Handle any type of desired grid lines.
     end
 
     local map = Temporal.TempoMap.read()
 
-    local transient_sc_pos = map:superclock_at(Temporal.timepos_t(transient))
-    local search_range = Temporal.superclock_ticks_per_second() * 2 -- Establishes a *2-second* search-range before and after the input transient marker.
-    local nearest_grid_lines = Temporal.TempoMapPoints() -- Have to feed a *TempoMapPoints() object* into grid() to have it filled properly!
+    local transient_sc_pos = map:superclock_at(Temporal.timepos_t(transient)) -- Establish the absolute(?) "superclock" position of the given transient. ---------------
+    local search_range = Temporal.superclock_ticks_per_second() * 2 -- Establishes a *2-second* search-range before and after the input transient marker. ------------- Long enough?
 
-    -- "math.max(0, region_sc - search_range)" -to avoid negative values.
-    map:grid(nearest_grid_lines, math.max(0, transient_sc_pos - search_range), transient_sc_pos + search_range, bar_mod, beat_div)
+     -- Establish the REQUIRED *TempoMapPoints() objects* to feed into grid(); these will
+     -- be filled with our relevant "points" (i.e. grid lines) within the given search_range:
+    local nearest_grid_lines_primary = Temporal.TempoMapPoints()
+    local nearest_grid_lines_secondary = Temporal.TempoMapPoints()
+
+    -- "math.max(0, region_sc - search_range)" -to avoid negative values (-will use 0 if necessary):
+    map:grid(nearest_grid_lines_primary, math.max(0, transient_sc_pos - search_range), transient_sc_pos + search_range, bar_mod_primary, beat_div_primary)
+    map:grid(nearest_grid_lines_secondary, math.max(0, transient_sc_pos - search_range), transient_sc_pos + search_range, bar_mod_secondary, beat_div_secondary)
 
     local perf_match = false -- For explicitly keeping-track of situations where the input transient position exactly == a grid_line's.
     local nearest_grid_line_before = nil
@@ -250,7 +425,35 @@ function factory () return function ()
 
     end
 
-    return perf_match, nearest_grid_line_before, nearest_grid_line_after
+    --return perf_match, closest_gl_type, nearest_grid_line_before, nearest_grid_line_after -- Former!
+    return primary_gl_perf_match, primary_nearest_gl_before, primary_nearest_gl_after,
+           secondary_gl_perf_match, secondary_nearest_gl_before, secondary_nearest_gl_after,
+
+  end
+
+  -- This is used during the 'Granular Alignment' option...
+  -- It's a lot lighter than trying to use get_trans_analysis for *individual* transients(/regions):
+  local function get_discrepancy(marker, prim_gl_code, sec_gl_code)
+
+    local discrepancy = 0 -- Will mutate soon to the sample-distance from the input transient (marker) to the nearest grid-line/point.
+    return primary_gl_perf_match, primary_nearest_gl_before, primary_nearest_gl_after,
+           secondary_gl_perf_match, secondary_nearest_gl_before, secondary_nearest_gl_after = get_nearest_grid_lines(marker, gl_primary, gl_secondary) ------------------------
+
+    if not perf_match then -- Do nothing for perfect matches (-will return 0 for discrepancy)...
+
+      local before_dist = marker - nearest_grid_line_before
+      local after_dist = nearest_grid_line_after - marker
+      local closest_dist = math.min(before_dist, after_dist) -- Take whichever's the lesser amount (-closer to the TM).
+
+      if closest_dist == after_dist then
+        closest_dist = closest_dist * -1 -- Mutate to a *negative* value! (-See notes in the get_trans_analysis function.)
+      end
+
+      discrepancy = closest_dist
+
+    end
+
+    return discrepancy, gl_type -- Should now return the discrepancy, as well as the specific 'type' of GL the transient/marker is closest to.
 
   end
 
@@ -284,7 +487,7 @@ function factory () return function ()
 
         for _, transient in ipairs(user_transients) do
 
-          local perf_match, nearest_grid_line_before, nearest_grid_line_after = get_nearest_grid_lines(transient)
+          local perf_match, gl_type, nearest_grid_line_before, nearest_grid_line_after = get_nearest_grid_lines(transient, gl_primary, gl_secondary)
 
           ----print("Grid line matches exactly?: " .. tostring(perf_match)) -------------------- debug!
           ----print("Nearest before: " .. nearest_grid_line_before)
@@ -362,31 +565,6 @@ function factory () return function ()
            worst_trans_lag,
            perf_matches,
            near_perf_matches
-
-  end
-
-  -- This is used during the 'Granular Alignment' option...
-  -- It's a lot lighter than trying to use get_trans_analysis for *individual* transients(/regions):
-  local function get_discrepancy(marker)
-
-    local discrepancy = 0 -- Will mutate soon to the sample-distance from the input transient (marker) to the nearest grid-line/point.
-    local perf_match, nearest_grid_line_before, nearest_grid_line_after = get_nearest_grid_lines(marker)
-
-    if not perf_match then -- Do nothing for perfect matches (-will return 0 for discrepancy)...
-
-      local before_dist = marker - nearest_grid_line_before
-      local after_dist = nearest_grid_line_after - marker
-      local closest_dist = math.min(before_dist, after_dist) -- Take whichever's the lesser amount (-closer to the TM).
-
-      if closest_dist == after_dist then
-        closest_dist = closest_dist * -1 -- Mutate to a *negative* value! (-See notes in the get_trans_analysis function.)
-      end
-
-      discrepancy = closest_dist
-
-    end
-
-    return discrepancy
 
   end
 
@@ -1236,27 +1414,80 @@ function factory () return function ()
         {
         { type = "label", title = lock_text},
         { type = "heading", title = "Split Setting:"},
-        { type = "label", title = "How much guaranteed, minimum time (in ms) should there be between"},
-        { type = "label", title = "the end of an overlap/crossfade and the onset of a transient marker?"},
-        { type = "number", key = "protect_before_tm_ms", title = "Protected ms Before",  min = 0, max = 1000, step = 1, digits = 1, default = protect_before_tm_ms }, ----- What does "step" do exactly? Hmm...
+        { type = "label", title = "How much guaranteed, minimum time should there be between the"},
+        { type = "label", title = "end of a crossfade/overlap and the onset of a transient marker?"},
+        { type = "number", key = "protect_before_tm_ms", title = "Protect Before (ms)",  min = 0, max = 1000, step = 1, digits = 1, default = protect_before_tm_ms }, ----- What does "step" do exactly? Hmm...
+        -- Also could include a box for earlier_reg_extra_after_sp_ms ??? -------------------------------
         { type = "label", title = ""}, -- Spacer.
-        { type = "heading", title = "Alignment Setting:"},
-        { type = "label", title = "What \"Misalignment Percentage\" would you like to use?" },
-        { type = "label", title = "E.G.: 0% is full transient-marker-to-grid-line alignment." },
-        { type = "label", title = "Conversely, setting 100% won't reposition the selection at all." },
-        { type = "number", key = "misalign_percent", title = "Misalignment Percentage",  min = -250, max = 250, step = 1, digits = 0, default = misalign_percent },
+        { type = "label", title = ""}, -- Spacer.
+        { type = "heading", title = "Alignment Settings:"},
+        --{ type = "label", title = "Select the alignment grid(s), and \"Misalignment %\":"},
+        { type = "dropdown",
+          key = "grid_lines_primary",
+          title = "Primary Grid",
+          values = {
+            ["01: The current, visible grid lines"] = "current_gl",
+            ["02: Bar"] = "bar",
+            ["03: 1/4 Note"] = "1-4",
+            ["04: 1/8 Note"] = "1-8",
+            ["05: 1/16 Note"] = "1-16",
+            ["06: 1/32 Note"] = "1-32",
+            ["07: 1/64 Note"] = "1-64",
+            ["08: 1/128 Note"] = "1-128",
+            ["09: 1/3 (8th triplet)"] = "1-3",
+            ["10: 1/6 (16th triplet)"] = "1-6",
+            ["11: 1/12 (32nd triplet)"] = "1-12",
+            ["12: 1/24 (64th triplet)"] = "1-24",
+            ["13: 1/5 (8th quintuplet)"] = "1-5",
+            ["14: 1/10 (16th quintuplet)"] = "1-10",
+            ["15: 1/20 (32nd quintuplet)"] = "1-20",
+            ["16: 1/7 (8th septuplet)"] = "1-7",
+            ["17: 1/14 (16th septuplet)"] = "1-14",
+            ["18: 1/28 (32th septuplet)"] = "1-28"
+          },
+          default = grid_lines_primary -- Also defined towards the top of the script, FYI.
+        },
+        { type = "dropdown",
+          key = "grid_lines_secondary",
+          title = "Secondary Grid",
+          values = {
+            ["01: None"] = "none",
+            ["02: Bar"] = "bar",
+            ["03: 1/4 Note"] = "1-4",
+            ["04: 1/8 Note"] = "1-8",
+            ["05: 1/16 Note"] = "1-16",
+            ["06: 1/32 Note"] = "1-32",
+            ["07: 1/64 Note"] = "1-64",
+            ["08: 1/128 Note"] = "1-128",
+            ["09: 1/3 (8th triplet)"] = "1-3",
+            ["10: 1/6 (16th triplet)"] = "1-6",
+            ["11: 1/12 (32nd triplet)"] = "1-12",
+            ["12: 1/24 (64th triplet)"] = "1-24",
+            ["13: 1/5 (8th quintuplet)"] = "1-5",
+            ["14: 1/10 (16th quintuplet)"] = "1-10",
+            ["15: 1/20 (32nd quintuplet)"] = "1-20",
+            ["16: 1/7 (8th septuplet)"] = "1-7",
+            ["17: 1/14 (16th septuplet)"] = "1-14",
+            ["18: 1/28 (32th septuplet)"] = "1-28"
+          },
+          default = grid_lines_secondary
+        },
+        -- Experimental; looks cool, but it's hard to adjust precisely... -wait, arrows!: :)
+        { type = "slider", key = "misalign_percent", title = "Misalignment %", min = -250, max = 250,
+          scalepoints = {[-250] = "Max Inv", [-100] = "Inv", [0] = "Perfect", [100] = "Orig", [250] = "Max Orig"}, default = misalign_percent
+        },
+        { type = "label", title = "E.G.: 0% is full alignment, while 100% won't reposition the selection at all." },
         -- I suppose *globally-aligned* transients should have approx. equal amounts of TMs *before* and *after* grid lines, no?
         -- 'Cause if all (or most) were either before or after, then a negative value here would be a 'weird equivalent' to simply *nudging*:
-        { type = "label", title = "Note that you can also use a negative percentage (as well as" },
-        { type = "label", title = "one above 100%) to make alignment worse (-250 to +250%)." },
-        { type = "label", title = "~This range can be used for creative effect." }, ------- affect?
+        { type = "label", title = "Other values can 'invert' the misalignment, or make it worse for creative effect." }, ------- affect?
+        { type = "label", title = "(Use the arrow keys for precise selection.)" },
+        { type = "label", title = ""}, -- Spacer.
         { type = "label", title = ""}, -- Spacer.
         { type = "heading", title = "Crossfade Settings:"},
-        { type = "label", title = "How long should generated overlaps/crossfades be?" },
-        { type = "number", key = "crossfade_ms", title = "Crossfade Length",  min = 0.1, max = 1000, step = 1, digits = 1, default = crossfade_ms }, ------------
+        { type = "number", key = "crossfade_ms", title = "Crossfade Length (ms)",  min = 0.1, max = 1000, step = 1, digits = 1, default = crossfade_ms }, ------------
         { type = "dropdown",
           key = "fade_shape",
-          title = "Shape",
+          title = "Crossfade Shape",
           values = {
             ["1: Linear"] = "FadeLinear",
             ["2: Constant Power"] = "FadeConstantPower",
@@ -1264,28 +1495,35 @@ function factory () return function ()
             ["4: Slow"] = "FadeSlow",
             ["5: Fast"] = "FadeFast"
           },
-          default = "2: Constant Power" ------------------------------- Try "fade_shape" instead?
+          default = fade_shape
         },
         { type = "label", title = ""} -- Spacer.
         }
       )
     
       local split_align_cross_result = split_align_cross_dialog:run()
-      if not split_align_cross_result then goto show_main_dialog end -- Go back to main dialog.
+      if not split_align_cross_result then return end
 
       -- Establish (and convert) user choices:
-      protect_before_tm_ms_choice = split_align_cross_result["protect_before_tm_ms"]
+      local protect_before_tm_ms_choice = split_align_cross_result["protect_before_tm_ms"] -- Using local to keep these scoped here...
       if protect_before_tm_ms_choice ~= protect_before_tm_ms then -- Mutate all accordingly...
         protect_before_tm_samp = (protect_before_tm_ms_choice / 1000) * sample_rate
         protect_before_tm_samp_round = round_samples(protect_before_tm_samp)
       end
 
-      misalign_percent_choice = split_align_cross_result["misalign_percent"] -- Mutates misalign_percent accordingly.
+      local grid_lines_primary_choice = split_align_cross_result["grid_lines_primary"]
+      prim_gl_code = get_beat_div_code(grid_lines_primary_choice) -- Convert to a usable number code (or string (e.g. "current_gl"))...
+
+      local grid_lines_secondary_choice = split_align_cross_result["grid_lines_secondary"]
+      sec_gl_code = get_beat_div_code(grid_lines_secondary_choice) -- Same.
+
+      local misalign_percent_choice = split_align_cross_result["misalign_percent"] -- Mutates misalign_percent accordingly.
       if misalign_percent_choice ~= misalign_percent then -- Placing in an 'if ... then' for consistency...
-        misalign_frac = misalign_percent_choice / 100 -- Mutate to a value between -2.50 and +2.50.
+        misalign_percent = misalign_percent_choice
+        misalign_frac = misalign_percent / 100 -- Mutate to a value between -2.50 and +2.50.
       end
 
-      crossfade_ms_choice = split_align_cross_result["crossfade_ms"]
+      local crossfade_ms_choice = split_align_cross_result["crossfade_ms"]
       if crossfade_ms_choice ~= crossfade_ms then
         crossfade_samp = (crossfade_ms_choice / 1000) * sample_rate
         crossfade_samp_round = round_samples(crossfade_samp)
@@ -1315,6 +1553,7 @@ function factory () return function ()
     -- Going to first establish a "parents" table to conveniently package relevant
     -- info, and thus ditch relying on the current selection entirely:
     local parents = {}
+    local parent_tsv_entries = {}
 
     for parent in sel.regions:regionlist():iter() do
 
@@ -1342,19 +1581,74 @@ function factory () return function ()
             parent_reg = parent,
             parent_id = parent_id,
             parent_pl = parent_pl,
+
             parent_pos = parent_pos,
             parent_full_pos = parent_full_pos,
             parent_len = parent_len,
             parent_start = parent_start,
             parent_end = parent_end,
+
             user_transients = user_transients
           }
 
         end
-    
+
+        local region_id = parent_id
+        local region_type = "Parent" -- Includes "Parents" that include only ONE TM... -Seems okay? -------------------
+        local parent_id = "Irrelevant"
+        local parent_pos = "Irrelevant"
+        local child_type = "Irrelevant"
+        local pos_orig = parent_pos
+        local len_orig = parent_len
+        local start_orig = parent_start
+        local end_orig = parent_end
+        local pos_new = parent_pos
+        local len_new = parent_len
+        local start_new = parent_start
+        local end_new = parent_end
+        local misalign_frac = "Irrelevant" -- Since we're contructing a string here, it should be okay to use "Irrelevant" instead of some number (e.g. 0).
+        local relative_tm = "Irrelevant"
+        local relative_sp = "Irrelevant"
+        local relative_gl = "Irrelevant"
+        local safe_to_operate_on = true -- Use true for parents? -nil, maybe? -Can I use nil for a boolean? --------------------------
+
+        local parent_entry_info = string.format(
+          "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s",
+          region_id,
+          region_type,
+          parent_id,
+          parent_pos,
+          child_type,
+          pos_orig,
+          len_orig,
+          start_orig,
+          end_orig,
+          pos_new,
+          len_new,
+          start_new,
+          end_new,
+          misalign_frac,
+          relative_tm,
+          relative_sp,
+          relative_gl,
+          safe_to_operate_on
+        )
+
+        print(parent_entry_info)
+
+        -- Insert all 18 fields, once per parent region, directly into parent_tsv_entries:
+        table.insert(parent_tsv_entries, {
+          text = parent_entry_info, -- Main entry string.
+          region_type = region_type, -- Used for adding gaps between entries in the tsv file...
+          child_type = child_type -- Same.
+        })
+
       end
 
     end
+
+    -- 
+    flush_tsv(parent_tsv_entries)
 
     -- Now ensure that parents are sorted from earliest to latest:
     table.sort(parents, function(a, b)
@@ -1424,9 +1718,12 @@ function factory () return function ()
       local prev_child_pos_orig = nil
       local prev_child_start_orig = nil
 
-      for _, transient in user_transients do -- There will be *one child per TM*, so we can start a loop based on user_transients...
+      print(user_transients)
+      print(#user_transients)
 
-        if user_transients[1] then -- Unique handling for 'first children'; ignore any previous child...
+      for transient_index, transient in ipairs(user_transients) do -- There will be *one child per TM*, so we can start a loop based on user_transients...
+
+        if transient_index == 1 then -- Unique handling for 'first children'; ignore any previous child...
           
           --[[------- 'GOALS'/FLOW FOR THIS LOOP: -------
 
@@ -1468,7 +1765,7 @@ function factory () return function ()
           local child_start_orig = parent_start -- Keep.
           local child_end_orig = nil -- Will determine when we get to the next child...
 
-          local tm_to_gl_samp = get_discrepancy(transient) -- Returns the samp dist from TM to the nearest grid line (GL); negative means the TM is ahead.
+          local tm_to_gl_samp, closest_gl_type = get_discrepancy(transient, prim_gl_code, sec_gl_code) -- Returns the samp dist from TM to the nearest grid line (GL); negative means the TM is ahead.
           local tm_to_sp_samp = tm_to_gl_samp * misalign_frac -- Multiply by the user-defined 'misalignment' amount.
           local tm_to_sp_samp_round = round_samples(tm_to_sp_samp) -- Round it to the nearest whole sample.
 
@@ -1525,7 +1822,7 @@ function factory () return function ()
           prev_child_pos_orig = child_pos_orig
           prev_child_start_orig = child_start_orig
 
-        elseif not user_transients[user_trans_total] then -- I.E. not the last child region...
+        elseif transient_index < user_trans_total then -- I.E. not the last child region...
 
           ----------------------------------------------------------------
           ------------------------- MIDDLE CHILD -------------------------
@@ -1589,9 +1886,11 @@ function factory () return function ()
           local prev_child_end_orig = prev_child_start_orig + prev_child_len_orig
 
           -- Update the relevant lengths/ends in the previous child...
-          -- Using [#children - 1] should now point to the previous one: ---------------------------------------------- Yes?
+          -- Using [#children - 1] should now point to the previous one:
           children[#children - 1].child_len_orig = prev_child_len_orig
           children[#children - 1].child_end_orig = prev_child_end_orig
+          children[#children - 1].child_len_new = prev_child_len_orig
+          children[#children - 1].child_end_new = prev_child_end_orig
 
           -- Establish prev_child... data:
           prev_child_pos_orig = child_pos_orig
@@ -1667,6 +1966,8 @@ function factory () return function ()
 
           children[#children - 1].child_len_orig = prev_child_len_orig
           children[#children - 1].child_end_orig = prev_child_end_orig
+          children[#children - 1].child_len_new = prev_child_len_orig
+          children[#children - 1].child_end_new = prev_child_end_orig
 
         end
 
@@ -1696,8 +1997,8 @@ function factory () return function ()
       local dist_to_move = relative_sp - relative_gl -- Will = 0 of these two relative amounts happen to be identical.
 
       -- Mutate just these two, as all other length, start, and end values stay identical here:
-      child_pos_new = child_pos_new - dist_to_move ------------------------------- Subtract? -------------------------------------------- ?
-      relative_gl = relative_gl - dist_to_move ------------------------------- Subtract? -------------------------------------------- ?
+      child_pos_new = child_pos_new - dist_to_move
+      relative_gl = relative_gl + dist_to_move
 
       -- Now update them:
       child.child_pos_new = child_pos_new
@@ -1724,7 +2025,7 @@ function factory () return function ()
     --[[------- 'GOALS'/FLOW FOR THIS LOOP: -------
 
     1. Establish any first child (of a parent) data as 'prev_child...' data, but don't mutate anything yet.
-    2. Adjust the next child's front-end, if necessary, to cover a potential gap between it and the previous child. -------------
+    2. Adjust the next child's front-end, if necessary, to cover a potential gap between it and the previous child.
     3. Adjust the length & end of the previous child to extend an amount (earlier_reg_extra_after_sp_ms) past the current child's GL.
     4. Update the previous child's data in "children".
     5. Add the current child's data to "children".
@@ -1773,7 +2074,7 @@ function factory () return function ()
         end
 
         -- Now calculate the desired/'necessary' extra length for the *PREVIOUS* child, and apply that amount:
-        local prev_end_extension = gl_absol_samp_pos - prev_child_absol_samp_end + earlier_reg_extra_after_sp_ms
+        local prev_end_extension = gl_absol_samp_pos - prev_child_absol_samp_end + earlier_reg_extra_after_sp_samp_round
 
         prev_child_len_new = prev_child_len_new + prev_end_extension
         prev_child_end_new = prev_child_end_new + prev_end_extension
@@ -1788,6 +2089,36 @@ function factory () return function ()
     end
 
     if debug_pause and debug_pause_popup("SAC: Virtually Adjust Overlaps") then return end
+
+    -------------------------------------------------------------------------------------------------------------------
+    -------------------------------------------------- BEGIN UNDO COMMAND ------------------------------------------------
+    -------------------------------------------------------------------------------------------------------------------
+
+    Session:begin_reversible_command("Split, Align, & Crossfade")
+
+    local add_undo = false
+    local playlist_snapshots = {}
+    local captured_playlists = {}
+
+    -- Capture each affected playlist only once:
+    for _, parent in ipairs(parents) do
+
+      local parent_pl = parent.parent_pl
+
+      if not captured_playlists[parent_pl] then
+
+        captured_playlists[parent_pl] = true
+
+        -- Clear previous change tracking:
+        parent_pl:to_stateful():clear_changes()
+
+        -- Capture the playlist's state BEFORE modifying it:
+        playlist_snapshots[#playlist_snapshots + 1] =
+          parent_pl:to_statefuldestructible()
+
+      end
+
+    end
 
     ------------------------------------------------------------------------------------------------------------------------
     -------------------------------------------------- CLONE THE CHILDREN --------------------------------------------------
@@ -1814,6 +2145,11 @@ function factory () return function ()
       local base = ARDOUR.RegionFactory.region_by_id(PBD.ID(parent_id))
       local clone = ARDOUR.RegionFactory.clone_region(base, false, false):to_audioregion()
   
+      --local full_len = clone:source(0):length():samples()
+      clone:set_start(Temporal.timepos_t(0))
+      clone:set_length(Temporal.timecnt_t(child_start_new + child_len_new))
+      clone:set_position(Temporal.timepos_t(0))
+
       -- Set the appropriate "trim"/size/etc.:
       clone:trim_to(Temporal.timepos_t(child_start_new), Temporal.timecnt_t(child_len_new))
 
@@ -1827,31 +2163,31 @@ function factory () return function ()
       if child_type == "First" then -- Don't alter the original (i.e. parent's) fade-in.
 
         clone:set_fade_out_length(64)
-        clone:set_fade_out_shape(fade_shape)
+        clone:set_fade_out_shape(ARDOUR.FadeShape[fade_shape])
         clone:set_fade_out_active(true)
 
       elseif child_type == "Middle" then
 
         clone:set_fade_in_length(crossfade_samp_round)
-        clone:set_fade_in_shape(fade_shape)
+        clone:set_fade_in_shape(ARDOUR.FadeShape[fade_shape])
         clone:set_fade_in_active(true)
 
         clone:set_fade_out_length(64)
-        clone:set_fade_out_shape(fade_shape)
+        clone:set_fade_out_shape(ARDOUR.FadeShape[fade_shape])
         clone:set_fade_out_active(true)
 
       elseif child_type == "Last" then -- Don't alter the original (i.e. parent's) fade-out.
 
         clone:set_fade_in_length(crossfade_samp_round)
-        clone:set_fade_in_shape(fade_shape)
+        clone:set_fade_in_shape(ARDOUR.FadeShape[fade_shape])
         clone:set_fade_in_active(true)
 
       end
   
       -- Set the "Time Domain" for the clone; once a major SP bug is addressed by the Ardour devs,
-      -- "BeatTime" will ensure that child region's will adjust their positions accordingly
-      -- if changes to the Tempo Map are made, -and movement should be w/res to each SP.
-      clone:set_position_time_domain(1) -- 0 for AudioTime, 1 for BeatTime.
+      -- "BeatTime" will ensure that child regions will adjust their positions accordingly
+      -- if changes to the *Tempo Map* are made, -with movement made w/res to each SP:
+      clone:set_position_time_domain(1) -- 0 for AudioTime, 1 for BeatTime. --------------------------------------------------------- Not working?
 
       -- Finally, actually add this clone/child to the original, parent's playlist:
       parent_pl:add_region(clone, Temporal.timepos_t(child_pos_new), 1, false)
@@ -1875,6 +2211,26 @@ function factory () return function ()
     end
 
     if debug_pause and debug_pause_popup("SAC: Erase Parent Regions") then return end
+
+    -------------------------------------------------------------------------------------------------------------------
+    -------------------------------------------------- COMMIT UNDO COMMAND ------------------------------------------------
+    -------------------------------------------------------------------------------------------------------------------
+
+    -- Add the playlist changes to the reversible command:
+    for _, playlist_before in ipairs(playlist_snapshots) do
+
+      if not Session:add_stateful_diff_command(playlist_before):empty() then
+        add_undo = true
+      end
+
+    end
+
+    -- Commit if anything actually changed:
+    if add_undo then
+      Session:commit_reversible_command(nil)
+    else
+      Session:abort_reversible_command()
+    end
 
   end
 
