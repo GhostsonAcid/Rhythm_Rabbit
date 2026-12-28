@@ -1963,6 +1963,7 @@ function factory () return function ()
             relative_tm = relative_tm, -- Samp dist relative to the 'full-start-left-edge' of the region!
             relative_sp = relative_sp, -- Same.
             relative_gl = relative_gl, -- Same; should = relative_sp when the child is 'virtually' aligned to the grid, later.
+            closest_gl_type = closest_gl_type,
 
             safe_to_operate_on = safe_to_operate_on
           }
@@ -2026,6 +2027,7 @@ function factory () return function ()
             relative_tm = relative_tm,
             relative_sp = relative_sp,
             relative_gl = relative_gl,
+            closest_gl_type = closest_gl_type,
 
             safe_to_operate_on = true -- Should ALWAYS be "safe" (to place a SP) for middle & final children.
           }
@@ -2105,6 +2107,7 @@ function factory () return function ()
             relative_tm = relative_tm,
             relative_sp = relative_sp,
             relative_gl = relative_gl,
+            closest_gl_type = closest_gl_type,
 
             safe_to_operate_on = true
           }
