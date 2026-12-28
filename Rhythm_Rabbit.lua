@@ -478,75 +478,80 @@ function factory () return function ()
           nearest_prim_gl_after,
           sec_gl_perf_match,
           nearest_sec_gl_before,
-          nearest_sec_gl_after = get_nearest_grid_lines(marker, prim_gl_code, sec_gl_code) ------------------------
+          nearest_sec_gl_after,
+          unable_to_process = get_nearest_grid_lines(marker, prim_gl_code, sec_gl_code) ------------------------
 
-    if prim_gl_perf_match then -- Do nothing for perfect matches (-will return 0 for discrepancy)...
-      closest_gl_type = prim_gl_code -- Set
-    else
+    if not unable_to_process then -- Skip everything if get_nearest_grid_lines says it's unable_to_process...
 
-      local before_dist = marker - nearest_prim_gl_before
-      local after_dist = nearest_prim_gl_after - marker
-      local closest_dist = math.min(before_dist, after_dist) -- Take whichever's the lesser amount (-closer to the TM).
-
-      if closest_dist == after_dist then
-        prim_gl_closest_dist_is_after = true
-      end
-
-      prim_gl_discrep = closest_dist
-
-    end
-
-    if not closest_gl_type then -- Just skip this next block if the primary grid is already perfectly aligned to this marker/transient.
-
-      if sec_gl_perf_match then -- Do nothing for perfect matches (-will return 0 for discrepancy)...
-        closest_gl_type = sec_gl_code -- Set
-      else
-  
-        local before_dist = marker - nearest_sec_gl_before
-        local after_dist = nearest_sec_gl_after - marker
-        local sec_gl_closest_dist = math.min(before_dist, after_dist) -- Take whichever's the lesser amount (-closer to the TM).
-  
-        if sec_gl_closest_dist == after_dist then
-          sec_gl_closest_dist_is_after = true
-        end
-  
-        sec_gl_discrep = closest_dist
-  
-      end
-
-    end
-
-    if not closest_gl_type then -- Re-check if closest_gl_type has been established yet... -If not, then proceed...
-
-      if prim_gl_discrep == sec_gl_discrep then -- If the values are equal OR equal and opposite (e.g. -127 & +127), then set prim_gl_discrep as the 'winner'...
-
-        discrepancy = prim_gl_discrep
+      if prim_gl_perf_match then -- Do nothing for perfect matches (-will return 0 for discrepancy)...
         closest_gl_type = prim_gl_code
-
-        if prim_gl_closest_dist_is_after then
-          discrepancy = discrepancy * -1 -- Now mutate to a *NEGATIVE* value IF the "after" value was the lesser distance.
-        end                              -- (-See notes in the get_trans_analysis function for more details on this.)
-
       else
 
-        -- Establish the 'winning' (i.e. minimum) "discrepancy" value:
-        discrepancy = math.min(prim_gl_discrep, sec_gl_discrep)
+        local before_dist = marker - nearest_prim_gl_before
+        local after_dist = nearest_prim_gl_after - marker
+        local closest_dist = math.min(before_dist, after_dist) -- Take whichever's the lesser amount (-closer to the TM).
 
-        -- And then mutute (the rest of) the data accordingly:
-        if discrepancy == prim_gl_discrep then
+        if closest_dist == after_dist then
+          prim_gl_closest_dist_is_after = true
+        end
 
+        prim_gl_discrep = closest_dist
+
+      end
+
+      if not closest_gl_type then -- Just skip this next block if the primary grid is already perfectly aligned to this marker/transient.
+
+        if sec_gl_perf_match then -- Do nothing for perfect matches (-will return 0 for discrepancy)...
+          closest_gl_type = sec_gl_code -- Set
+        else
+    
+          local before_dist = marker - nearest_sec_gl_before
+          local after_dist = nearest_sec_gl_after - marker
+          local sec_gl_closest_dist = math.min(before_dist, after_dist) -- Take whichever's the lesser amount (-closer to the TM).
+    
+          if sec_gl_closest_dist == after_dist then
+            sec_gl_closest_dist_is_after = true
+          end
+    
+          sec_gl_discrep = closest_dist
+    
+        end
+
+      end
+
+      if not closest_gl_type then -- Re-check if closest_gl_type has been established yet... -If not, then proceed...
+
+        if prim_gl_discrep == sec_gl_discrep then -- If the values are equal OR equal and opposite (e.g. -127 & +127), then set prim_gl_discrep as the 'winner'...
+
+          discrepancy = prim_gl_discrep
           closest_gl_type = prim_gl_code
 
           if prim_gl_closest_dist_is_after then
-            discrepancy = discrepancy * -1
-          end
+            discrepancy = discrepancy * -1 -- Now mutate to a *NEGATIVE* value IF the "after" value was the lesser distance.
+          end                              -- (-See notes in the get_trans_analysis function for more details on this.)
 
-        elseif discrepancy == sec_gl_discrep then -- Being explicit.
+        else
 
-          closest_gl_type = sec_gl_code
+          -- Establish the 'winning' (i.e. minimum) "discrepancy" value:
+          discrepancy = math.min(prim_gl_discrep, sec_gl_discrep)
 
-          if sec_gl_closest_dist_is_after then
-            discrepancy = discrepancy * -1
+          -- And then mutute (the rest of) the data accordingly:
+          if discrepancy == prim_gl_discrep then
+
+            closest_gl_type = prim_gl_code
+
+            if prim_gl_closest_dist_is_after then
+              discrepancy = discrepancy * -1
+            end
+
+          elseif discrepancy == sec_gl_discrep then -- Being explicit.
+
+            closest_gl_type = sec_gl_code
+
+            if sec_gl_closest_dist_is_after then
+              discrepancy = discrepancy * -1
+            end
+
           end
 
         end
@@ -555,8 +560,8 @@ function factory () return function ()
 
     end
 
-    return discrepancy, closest_gl_type -- Will now return the discrepancy, as well as the specific 'type'
-                                        -- of GLs (-via its "code"-) the transient/marker is closest to.
+    return discrepancy, closest_gl_type, unable_to_process -- The last is either true or false.
+
   end
 
   local function get_trans_analysis(regions)
@@ -1867,7 +1872,8 @@ function factory () return function ()
           local child_start_orig = parent_start -- Keep.
           local child_end_orig = nil -- Will determine when we get to the next child...
 
-          local tm_to_gl_samp, closest_gl_type = get_discrepancy(transient, prim_gl_code, sec_gl_code) -- Returns the samp dist from TM to the nearest grid line (GL); negative means the TM is ahead.
+          -- Get the samp dist from the TM to the nearest grid line (GL); negative means the TM is ahead:
+          local tm_to_gl_samp, closest_gl_type, unable_to_process = get_discrepancy(transient, prim_gl_code, sec_gl_code)
           local tm_to_sp_samp = tm_to_gl_samp * misalign_frac -- Multiply by the user-defined 'misalignment' amount.
           local tm_to_sp_samp_round = round_samples(tm_to_sp_samp) -- Round it to the nearest whole sample.
 
