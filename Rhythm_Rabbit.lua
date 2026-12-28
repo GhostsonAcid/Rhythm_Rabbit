@@ -427,10 +427,9 @@ function factory () return function ()
 
     --return perf_match, closest_gl_type, nearest_grid_line_before, nearest_grid_line_after -- Former! -----------------
 
-    return prim_gl_perf_match, -- Still a bit more convenient for downstream logic (e.g. get_discrepancy)...
+    return prim_gl_perf_match, -- Still a bit more convenient for downstream logic (e.g. in get_discrepancy)...
            nearest_prim_gl_before,
            nearest_prim_gl_after,
-           
            sec_gl_perf_match, -- Same.
            nearest_sec_gl_before,
            nearest_sec_gl_after
@@ -441,20 +440,19 @@ function factory () return function ()
   -- It's a lot lighter than trying to use get_trans_analysis for *individual* transients(/regions):
   local function get_discrepancy(marker, prim_gl_code, sec_gl_code)
 
-    local discrepancy = 0 -- Will mutate soon to either prim_gl_discrep or sec_gl_discrep, depending on which one is shorter.
-                          -- If there's a tie, then prim_gl_code will be returned as the 'winner'.
+    local discrepancy = 0 -- Will mutate soon to either prim_gl_discrep or sec_gl_discrep, depending on which one is shorter.  And if there's a
+                          -- 'tie' (-even between equal-but-opposite values, e.g. -127 & +127), then prim_gl_code will be returned as the 'winner'.
     local prim_gl_discrep = 0
     local sec_gl_discrep = 0
 
     local closest_gl_type = nil
 
-    local prim_gl_closest_dist_is_after = false
+    local prim_gl_closest_dist_is_after = false -- Used for inverting discrepancy amounts, if necessary...
     local sec_gl_closest_dist_is_after = false
 
     local prim_gl_perf_match,
           nearest_prim_gl_before,
           nearest_prim_gl_after,
-
           sec_gl_perf_match,
           nearest_sec_gl_before,
           nearest_sec_gl_after = get_nearest_grid_lines(marker, prim_gl_code, sec_gl_code) ------------------------
@@ -497,20 +495,39 @@ function factory () return function ()
 
     if not closest_gl_type then -- Re-check if closest_gl_type has been established yet... -If not, then proceed...
 
-      -- Establish the 'winning' (i.e. minimum) "discrepancy" value:
-      discrepancy = math.min(prim_gl_discrep, sec_gl_discrep)
+      if prim_gl_discrep == sec_gl_discrep then -- If the values are equal OR equal and opposite (e.g. -127 & +127), then set prim_gl_discrep as the 'winner'...
 
-      -- And then mutute (the rest of) the data accordingly:
-      if discrepancy == prim_gl_discrep then
+        discrepancy = prim_gl_discrep
         closest_gl_type = prim_gl_code
+
         if prim_gl_closest_dist_is_after then
-          discrepancy = discrepancy * -1 -- Now mutate to a *negative* value IF the "after" value was the lesser one: (-See notes in the get_trans_analysis function... maybe.) ----------
+          discrepancy = discrepancy * -1 -- Now mutate to a *NEGATIVE* value IF the "after" value was the lesser distance.
+        end                              -- (-See notes in the get_trans_analysis function for more details on this.)
+
+      else
+
+        -- Establish the 'winning' (i.e. minimum) "discrepancy" value:
+        discrepancy = math.min(prim_gl_discrep, sec_gl_discrep)
+
+        -- And then mutute (the rest of) the data accordingly:
+        if discrepancy == prim_gl_discrep then
+
+          closest_gl_type = prim_gl_code
+
+          if prim_gl_closest_dist_is_after then
+            discrepancy = discrepancy * -1
+          end
+
+        elseif discrepancy == sec_gl_discrep then -- Being explicit.
+
+          closest_gl_type = sec_gl_code
+
+          if sec_gl_closest_dist_is_after then
+            discrepancy = discrepancy * -1
+          end
+
         end
-      elseif discrepancy == sec_gl_discrep then -- Being explicit.
-        closest_gl_type = sec_gl_code
-        if sec_gl_closest_dist_is_after then
-          discrepancy = discrepancy * -1
-        end
+
       end
 
     end
