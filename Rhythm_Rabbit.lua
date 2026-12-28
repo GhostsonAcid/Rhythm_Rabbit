@@ -344,6 +344,9 @@ function factory () return function ()
   -- return the nearest two grid lines, *as defined by whatever grid the user has activated in the DAW/editor currently*:
   local function get_nearest_grid_lines(marker, prim_gl_code, sec_gl_code)
 
+    print("prim_gl_code: " .. prim_gl_code)
+    print("sec_gl_code: " .. sec_gl_code)
+
     local unable_to_process = false -- To keep track of whether or not grid lines are 'active' in the editor (yet required).
     local bars_in_use = false
 
@@ -384,7 +387,7 @@ function factory () return function ()
 
     local map = Temporal.TempoMap.read()
     local marker_sc_pos = map:superclock_at(Temporal.timepos_t(marker)) -- Establish the absolute(?) "superclock" position of the given transient. ---------------
-    local search_range = Temporal.superclock_ticks_per_second() * 2 -- Establishes a *2-second* search-range before and after the input transient marker. ------------- Long enough?
+    local search_range = Temporal.superclock_ticks_per_second() * 5 -- Establishes a *5-second* search-range before and after the input transient marker. ------------- Long enough?
 
     local prim_gl_perf_match = false -- For explicitly keeping-track of situations where the input transient position exactly == a GL's.
     local nearest_prim_gl_before = nil
@@ -394,7 +397,7 @@ function factory () return function ()
     local nearest_sec_gl_before = nil
     local nearest_sec_gl_after = nil
 
-    if not unable_to_process then -- (-Otherwise, all returned values will be nil, and unable_to_process will be false.)
+    if not unable_to_process then -- (-Otherwise, all returned values will be nil, and unable_to_process will be true.)
 
       if prim_grid_divisions then -- Process w/res to the primary grid choice...
 
@@ -447,6 +450,7 @@ function factory () return function ()
 
     end
 
+    print("Ran once!")
     return prim_gl_perf_match, -- Still a bit more convenient for downstream logic (e.g. in get_discrepancy)...
            nearest_prim_gl_before,
            nearest_prim_gl_after,
@@ -465,8 +469,8 @@ function factory () return function ()
 
     local discrepancy = 0 -- Will mutate soon to either prim_gl_discrep or sec_gl_discrep, depending on which one is shorter.  And if there's a
                           -- 'tie' (-even between equal-but-opposite values, e.g. -127 & +127), then prim_gl_code will be returned as the 'winner'.
-    local prim_gl_discrep = 0
-    local sec_gl_discrep = 0
+    local prim_gl_discrep = 1000000000000000 -------------------------------------
+    local sec_gl_discrep = 1000000000000000
 
     local closest_gl_type = nil
 
@@ -501,57 +505,68 @@ function factory () return function ()
 
       if not closest_gl_type then -- Just skip this next block if the primary grid is already perfectly aligned to this marker/transient.
 
-        if sec_gl_perf_match then -- Do nothing for perfect matches (-will return 0 for discrepancy)...
-          closest_gl_type = sec_gl_code -- Set
-        else
-    
-          local before_dist = marker - nearest_sec_gl_before
-          local after_dist = nearest_sec_gl_after - marker
-          local sec_gl_closest_dist = math.min(before_dist, after_dist) -- Take whichever's the lesser amount (-closer to the TM).
-    
-          if sec_gl_closest_dist == after_dist then
-            sec_gl_closest_dist_is_after = true
+        if sec_gl_code ~= "none" then
+
+          if sec_gl_perf_match then
+            closest_gl_type = sec_gl_code
+          else
+      
+            local before_dist = marker - nearest_sec_gl_before
+            local after_dist = nearest_sec_gl_after - marker
+            local closest_dist = math.min(before_dist, after_dist) -- Take whichever's the lesser amount (-closer to the TM).
+      
+            if closest_dist == after_dist then
+              sec_gl_closest_dist_is_after = true
+            end
+      
+            sec_gl_discrep = closest_dist
+      
           end
-    
-          sec_gl_discrep = closest_dist
-    
+
         end
 
       end
 
       if not closest_gl_type then -- Re-check if closest_gl_type has been established yet... -If not, then proceed...
 
-        if prim_gl_discrep == sec_gl_discrep then -- If the values are equal OR equal and opposite (e.g. -127 & +127), then set prim_gl_discrep as the 'winner'...
+        if sec_gl_code ~= "none" then
 
-          discrepancy = prim_gl_discrep
-          closest_gl_type = prim_gl_code
+          if prim_gl_discrep == sec_gl_discrep then -- If the values are equal OR equal and opposite (e.g. -127 & +127), then set prim_gl_discrep as the 'winner'...
 
-          if prim_gl_closest_dist_is_after then
-            discrepancy = discrepancy * -1 -- Now mutate to a *NEGATIVE* value IF the "after" value was the lesser distance.
-          end                              -- (-See notes in the get_trans_analysis function for more details on this.)
-
-        else
-
-          -- Establish the 'winning' (i.e. minimum) "discrepancy" value:
-          discrepancy = math.min(prim_gl_discrep, sec_gl_discrep)
-
-          -- And then mutute (the rest of) the data accordingly:
-          if discrepancy == prim_gl_discrep then
-
+            discrepancy = prim_gl_discrep
             closest_gl_type = prim_gl_code
 
             if prim_gl_closest_dist_is_after then
-              discrepancy = discrepancy * -1
+              discrepancy = discrepancy * -1 -- Now mutate to a *NEGATIVE* value IF the "after" value was the lesser distance.
+            end                              -- (-See notes in the get_trans_analysis function for more details on this.)
+
+          else
+
+            -- Establish the 'winning' (i.e. minimum) "discrepancy" value:
+            discrepancy = math.min(prim_gl_discrep, sec_gl_discrep)
+
+            -- And then mutute (the rest of) the data accordingly:
+            if discrepancy == prim_gl_discrep then
+              closest_gl_type = prim_gl_code
+              if prim_gl_closest_dist_is_after then
+                discrepancy = discrepancy * -1
+              end
+            elseif discrepancy == sec_gl_discrep then -- Being explicit.
+              closest_gl_type = sec_gl_code
+              if sec_gl_closest_dist_is_after then
+                discrepancy = discrepancy * -1
+              end
             end
 
-          elseif discrepancy == sec_gl_discrep then -- Being explicit.
+          end
 
-            closest_gl_type = sec_gl_code
+        else
 
-            if sec_gl_closest_dist_is_after then
-              discrepancy = discrepancy * -1
-            end
-
+          discrepancy = prim_gl_discrep
+          closest_gl_type = prim_gl_code
+          
+          if prim_gl_closest_dist_is_after then
+            discrepancy = discrepancy * -1
           end
 
         end
@@ -1649,9 +1664,9 @@ function factory () return function ()
 
     end
 
-    -------------------------------------------------------------------------------------------------------------------
-    -------------------------------------------------- INITIAL SETUP --------------------------------------------------
-    -------------------------------------------------------------------------------------------------------------------
+    ---------------------------------------------------------------------------------------------------------------------------------
+    -------------------------------------------------- FINAL CHECK & INITIAL SETUP --------------------------------------------------
+    ---------------------------------------------------------------------------------------------------------------------------------
 
     if unable_to_process then
 
@@ -1969,7 +1984,7 @@ function factory () return function ()
           local child_start_orig = child_pos_orig - parent_full_pos -- Initial estimate.
           local child_end_orig = nil -- Determined w/ next child.
 
-          local tm_to_gl_samp = get_discrepancy(transient)
+          local tm_to_gl_samp, closest_gl_type, unable_to_process = get_discrepancy(transient, prim_gl_code, sec_gl_code)
           local tm_to_sp_samp = tm_to_gl_samp * misalign_frac
           local tm_to_sp_samp_round = round_samples(tm_to_sp_samp)
 
@@ -2046,7 +2061,7 @@ function factory () return function ()
           local child_start_orig = child_pos_orig - parent_full_pos
           local child_end_orig = parent_end -- Also equal to child_start_orig + child_len_orig, but w/e.
 
-          local tm_to_gl_samp = get_discrepancy(transient)
+          local tm_to_gl_samp, closest_gl_type, unable_to_process = get_discrepancy(transient, prim_gl_code, sec_gl_code)
           local tm_to_sp_samp = tm_to_gl_samp * misalign_frac
           local tm_to_sp_samp_round = round_samples(tm_to_sp_samp)
 
