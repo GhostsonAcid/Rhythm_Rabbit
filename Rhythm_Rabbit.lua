@@ -342,7 +342,7 @@ function factory () return function ()
 
   -- A function to take a transient marker (-which here is just a timeline location in *"absolute"* samples) and
   -- return the nearest two grid lines, *as defined by whatever grid the user has activated in the DAW/editor currently*:
-  local function get_nearest_grid_lines(transient, gl_primary, gl_secondary)
+  local function get_nearest_grid_lines(transient, prim_gl_code, sec_gl_code)
 
     local gl_in_use = true -- To keep track of whether or not grid lines are 'active' in the editor.
     local bars_in_use = false
@@ -361,7 +361,7 @@ function factory () return function ()
       primary_grid_divisions = Editor:get_grid_beat_divisions(Editor:grid_type()) -- Use the *current, visible* grid lines.
       primary_bar_mod = grid_divisions == -1 and 1 or 0 -- -1 (-> 1) implies Bars (not other divisions) are currently visible.
     else
-      primary_grid_divisions = get_beat_div_code(gl_primary)
+      primary_grid_divisions = get_beat_div_code(prim_gl_code)
     end
 
 
@@ -425,9 +425,15 @@ function factory () return function ()
 
     end
 
-    --return perf_match, closest_gl_type, nearest_grid_line_before, nearest_grid_line_after -- Former!
-    return primary_gl_perf_match, primary_nearest_gl_before, primary_nearest_gl_after,
-           secondary_gl_perf_match, secondary_nearest_gl_before, secondary_nearest_gl_after,
+    --return perf_match, closest_gl_type, nearest_grid_line_before, nearest_grid_line_after -- Former! -----------------
+
+    return prim_gl_perf_match, -- Still a bit more convenient for downstream logic (e.g. get_discrepancy)...
+           nearest_prim_gl_before,
+           nearest_prim_gl_after,
+           
+           sec_gl_perf_match, -- Same.
+           nearest_sec_gl_before,
+           nearest_sec_gl_after
 
   end
 
@@ -435,25 +441,82 @@ function factory () return function ()
   -- It's a lot lighter than trying to use get_trans_analysis for *individual* transients(/regions):
   local function get_discrepancy(marker, prim_gl_code, sec_gl_code)
 
-    local discrepancy = 0 -- Will mutate soon to the sample-distance from the input transient (marker) to the nearest grid-line/point.
-    return primary_gl_perf_match, primary_nearest_gl_before, primary_nearest_gl_after,
-           secondary_gl_perf_match, secondary_nearest_gl_before, secondary_nearest_gl_after = get_nearest_grid_lines(marker, gl_primary, gl_secondary) ------------------------
+    local discrepancy = 0 -- Will mutate soon to either prim_gl_discrep or sec_gl_discrep, depending on which one is shorter.
+                          -- If there's a tie, then prim_gl_code will be returned as the 'winner'.
+    local prim_gl_discrep = 0
+    local sec_gl_discrep = 0
 
-    if not perf_match then -- Do nothing for perfect matches (-will return 0 for discrepancy)...
+    local closest_gl_type = nil
 
-      local before_dist = marker - nearest_grid_line_before
-      local after_dist = nearest_grid_line_after - marker
+    local prim_gl_closest_dist_is_after = false
+    local sec_gl_closest_dist_is_after = false
+
+    local prim_gl_perf_match,
+          nearest_prim_gl_before,
+          nearest_prim_gl_after,
+
+          sec_gl_perf_match,
+          nearest_sec_gl_before,
+          nearest_sec_gl_after = get_nearest_grid_lines(marker, prim_gl_code, sec_gl_code) ------------------------
+
+    if prim_gl_perf_match then -- Do nothing for perfect matches (-will return 0 for discrepancy)...
+      prim_gl_discrep = 0
+      closest_gl_type = prim_gl_code -- Set
+    else
+
+      local before_dist = marker - nearest_prim_gl_before
+      local after_dist = nearest_prim_gl_after - marker
       local closest_dist = math.min(before_dist, after_dist) -- Take whichever's the lesser amount (-closer to the TM).
 
       if closest_dist == after_dist then
-        closest_dist = closest_dist * -1 -- Mutate to a *negative* value! (-See notes in the get_trans_analysis function.)
+        prim_gl_closest_dist_is_after = true
       end
 
-      discrepancy = closest_dist
+      prim_gl_discrep = closest_dist
 
     end
 
-    return discrepancy, gl_type -- Should now return the discrepancy, as well as the specific 'type' of GL the transient/marker is closest to.
+    if not closest_gl_type then -- Just skip this next block if the primary grid is already perfectly aligned to this marker/transient.
+
+      if sec_gl_perf_match then -- Do nothing for perfect matches (-will return 0 for discrepancy)...
+        sec_gl_discrep = 0
+        closest_gl_type = sec_gl_code -- Set
+      else
+  
+        local before_dist = marker - nearest_sec_gl_before
+        local after_dist = nearest_sec_gl_after - marker
+        local sec_gl_closest_dist = math.min(before_dist, after_dist) -- Take whichever's the lesser amount (-closer to the TM).
+  
+        if sec_gl_closest_dist == after_dist then
+          sec_gl_closest_dist_is_after = true
+        end
+  
+        sec_gl_discrep = closest_dist
+  
+      end
+
+    end
+
+    if not closest_gl_type then -- Re-check if closest_gl_type has been established yet... -If not, then proceed...
+
+      discrepancy = math.min(prim_gl_discrep, sec_gl_discrep) -- Detemine the 'winning' (i.e. minimum) "discrepancy" value.
+
+      -- Establish the "winning" data:
+      if discrepancy == prim_gl_discrep then
+        closest_gl_type = prim_gl_code
+        if prim_gl_closest_dist_is_after then
+          discrepancy = discrepancy * -1 -- Now mutate to a *negative* value IF the "after" value was the lesser one: (-See notes in the get_trans_analysis function... maybe.) ----------
+        end
+      elseif discrepancy == sec_gl_discrep then -- Being explicit.(?)
+        closest_gl_type = sec_gl_code
+        if prim_gl_closest_dist_is_after then
+          discrepancy = discrepancy * -1
+        end
+      end
+
+    end
+
+    return discrepancy, closest_gl_type -- Should now return the discrepancy, as well as the specific 'type' of GL the transient/marker is closest to.
 
   end
 
