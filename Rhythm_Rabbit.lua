@@ -194,35 +194,34 @@ function factory () return function ()
     -- Construct a header for TSV1 (-just for better readability when/if someone views it)...
     -- Included here is a brief description of each field in TSV1 (-for similar summary descriptions for the fields used in *TSV2*, go to line ~1900):
     local tsv_header = table.concat({
-      "region_id", -- 1; Region's id.
-      "region_type", -- 2; "Child", "Parent", or "ProtectedParent" -------------------------- The idea is to have parents that are flagged to NOT be split, unless we warn the user and they approve of splitting.(?)
-      "parent_id", -- 3; Parent's original info, or "0"...
-      "parent_pos", -- 4
-      "child_type", -- 5; "First", "Middle", "Last", or "Irrelevant" if a Parent.
-      "pos_orig", -- 6; Original positional/trim/etc. data...
-      "len_orig", -- 7
-      "start_orig", -- 8
-      "end_orig", -- 9
-      "pos_new", -- 10; Last-saved positional/trim/etc. data...
-      "len_new", -- 11
-      "start_new", -- 12
-      "end_new", -- 13
-      "misalign_frac", -- 14; All "0" if a Parent...
-      "relative_tm", -- 15
-      "relative_sp", -- 16; should not be 0, though, if a Parent?
-      "relative_gl", -- 17
-      "safe_to_operate_on" -- 18
+      "region_type", -- 1; "FirstChild", "MiddleChild", "LastChild", "Parent", or "ProtectedParent" ----- The idea is to have parents that are flagged to NOT be split, unless we warn the user and they approve of splitting.(?)
+      "region_id", -- 2; Region's id.
+      "parent_id", -- 3; Parent's original info, or "Irrelevant".
+      "pos_orig", -- 4; Original positional/trim/etc. data...
+      "len_orig", -- 5
+      "start_orig", -- 6
+      "end_orig", -- 7
+      "pos_new", -- 8; Last-saved positional/trim/etc. data.
+      "len_new", -- 9
+      "start_new", -- 10
+      "end_new", -- 11
+      "misalign_frac", -- 12; All "0" if a Parent...
+      "relative_tm", -- 13
+      "relative_sp", -- 14; should not be 0, though, if a Parent?
+      "relative_gl", -- 15
+      "closest_gl_type", -- 16
+      "safe_to_operate_on" -- 17
     }, "\t")
 
     -- Write the header + a gap:
     file_write:write(tsv_header .. "\n\n")
 
     -- Write each entry followed by a gap only if the parent changes...
-    -- I prefer including gaps these gaps for easier readability:
+    -- I prefer including these gaps for easier readability:
     for _, row in ipairs(tsv_entries) do
       file_write:write(row.text .. "\n") -- Go to just the next line for each adjacent/related child region.
     
-      local is_last_child = row.region_type == "Child" and row.child_type == "Last"
+      local is_last_child = row.region_type == "LastChild"
       local is_parent = row.region_type == "Parent" or row.region_type == "ProtectedParent"
     
       if is_last_child or is_parent then -- But add an EXTRA line/space/gap *after* Last regions, or 'isolated' Parent regions.
@@ -1893,11 +1892,9 @@ function factory () return function ()
 
         end
 
-        local region_id = parent_id
         local region_type = "Parent" -- Includes "Parents" that include only ONE TM... -Seems okay? -------------------
+        local region_id = parent_id
         local parent_id = "Irrelevant"
-        local parent_pos = "Irrelevant"
-        local child_type = "Irrelevant"
         local pos_orig = parent_pos
         local len_orig = parent_len
         local start_orig = parent_start
@@ -1910,37 +1907,37 @@ function factory () return function ()
         local relative_tm = "Irrelevant"
         local relative_sp = "Irrelevant"
         local relative_gl = "Irrelevant"
+        local closest_gl_type = "Irrelevant"
         local safe_to_operate_on = true -- Use true for parents? -nil, maybe? -Can I use nil for a boolean? --------------------------
 
         local parent_entry_info = string.format(
-          "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s",
-          region_id,
-          region_type,
-          parent_id,
-          parent_pos,
-          child_type,
-          pos_orig,
-          len_orig,
-          start_orig,
-          end_orig,
-          pos_new,
-          len_new,
-          start_new,
-          end_new,
-          misalign_frac,
-          relative_tm,
-          relative_sp,
-          relative_gl,
-          safe_to_operate_on
+        --  1   2   3   4   5   6   7   8   9  10  11  12  13  14  15  16  17
+          "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s",
+          region_type, -- 1
+          region_id, -- 2
+          parent_id, -- 3
+          pos_orig, -- 4
+          len_orig, -- 5
+          start_orig, -- 6
+          end_orig, -- 7
+          pos_new, -- 8
+          len_new, -- 9
+          start_new, -- 10
+          end_new, -- 11
+          misalign_frac, -- 12
+          relative_tm, -- 13
+          relative_sp, -- 14
+          relative_gl, -- 15
+          closest_gl_type, -- 16
+          safe_to_operate_on -- 17
         )
 
         print(parent_entry_info)
 
-        -- Insert all 18 fields, once per parent region, directly into parent_tsv_entries:
+        -- Insert all 17 fields, once per parent region, directly into parent_tsv_entries:
         table.insert(parent_tsv_entries, {
           text = parent_entry_info, -- Main entry string.
           region_type = region_type, -- Used for adding gaps between entries in the tsv file...
-          child_type = child_type -- Same.
         })
 
       end
@@ -1993,7 +1990,7 @@ function factory () return function ()
     -- ...
     -- .....
     -- So, I eventually learned that trying to do all of this in one go is absolutely nightmarish to keep track of... -___-
-    -- So instead, I'm going to create and mutate the "child" regions in individual passes (similar the the previous code I attempted).
+    -- So instead, I'm going to create and mutate the "child" regions in individual passes (-similar the the previous code I attempted).
     -- This will be easier to maintain for the future as well:
 
     -- Our main, child-data-containing table:
@@ -2058,7 +2055,7 @@ function factory () return function ()
 
           -- A first child will have its position and 'start' established based on the parent's.
 
-          local child_type = "First"
+          local region_type = "FirstChild"
 
           local child_pos_orig = parent_pos -- Keep.
           local child_len_orig = nil -- Will determine when we get to the next child...
@@ -2099,7 +2096,7 @@ function factory () return function ()
 
             child_reg = nil, -- The exact 'region' object; will determine after cloning...
             child_id = nil, -- Same.
-            child_type = child_type,
+            child_type = region_type,
 
             child_pos_orig = child_pos_orig,
             child_len_orig = nil,
@@ -2130,7 +2127,7 @@ function factory () return function ()
           ------------------------- MIDDLE CHILD -------------------------
           ----------------------------------------------------------------
 
-          local child_type = "Middle"
+          local region_type = "MiddleChild"
 
           local child_pos_orig = transient - protect_before_tm_samp_round - crossfade_samp_round -- Initial estimate.
           local child_len_orig = nil -- Determined w/ next child.
@@ -2163,7 +2160,7 @@ function factory () return function ()
 
             child_reg = nil,
             child_id = nil,
-            child_type = child_type,
+            child_type = region_type,
 
             child_pos_orig = child_pos_orig,
             child_len_orig = child_len_orig,
@@ -2208,7 +2205,7 @@ function factory () return function ()
           -- A last child will have its "orig" length and end established based on the parent's.
           -- We'll also adjust the end and length of the previous child.
 
-          local child_type = "Last"
+          local region_type = "LastChild"
 
           local child_pos_orig = transient - protect_before_tm_samp_round - crossfade_samp_round -- Initial estimates...
           local child_len_orig = parent_pos + parent_len - child_pos_orig
@@ -2243,7 +2240,7 @@ function factory () return function ()
 
             child_reg = nil,
             child_id = nil,
-            child_type = child_type,
+            child_type = region_type,
 
             child_pos_orig = child_pos_orig,
             child_len_orig = child_len_orig,
@@ -2344,8 +2341,8 @@ function factory () return function ()
 
       local child_type = child.child_type
 
-      if child_type ~= "First" then -- For each first child, ONLY set it as the previous one (via prev_child = child, below)
-                                    -- and manipulate its "new" length (& end) during *the next region's* processing...
+      if child_type ~= "FirstChild" then -- For each first child, ONLY set it as the previous one (via prev_child = child, below)
+                                         -- and manipulate its "new" length (& end) during *the next region's* processing...
         local child_pos_new = child.child_pos_new
         local child_len_new = child.child_len_new
         local child_start_new = child.child_start_new
@@ -2464,13 +2461,13 @@ function factory () return function ()
       clone:set_sync_position(Temporal.timepos_t(sp_absol_samp_pos))
 
       -- Alter fade data:
-      if child_type == "First" then -- Don't alter the original (i.e. parent's) fade-in.
+      if child_type == "FirstChild" then -- Don't alter the original (i.e. parent's) fade-in.
 
         clone:set_fade_out_length(64)
         clone:set_fade_out_shape(ARDOUR.FadeShape[fade_shape])
         clone:set_fade_out_active(true)
 
-      elseif child_type == "Middle" then
+      elseif child_type == "MiddleChild" then
 
         clone:set_fade_in_length(crossfade_samp_round)
         clone:set_fade_in_shape(ARDOUR.FadeShape[fade_shape])
@@ -2480,7 +2477,7 @@ function factory () return function ()
         clone:set_fade_out_shape(ARDOUR.FadeShape[fade_shape])
         clone:set_fade_out_active(true)
 
-      elseif child_type == "Last" then -- Don't alter the original (i.e. parent's) fade-out.
+      elseif child_type == "LastChild" then -- Don't alter the original (i.e. parent's) fade-out.
 
         clone:set_fade_in_length(crossfade_samp_round)
         clone:set_fade_in_shape(ARDOUR.FadeShape[fade_shape])
