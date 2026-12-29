@@ -459,8 +459,6 @@ function factory () return function ()
 
   end
 
-  -- This is used during the 'Granular Alignment' option...
-  -- It's a lot lighter than trying to use get_trans_analysis for *individual* transients(/regions):
   local function get_discrepancy(marker, prim_gl_code, sec_gl_code)
 
     local discrepancy = 0 -- Will mutate soon to either prim_gl_discrep or sec_gl_discrep, depending on which one is shorter.  And if there's a
@@ -577,7 +575,7 @@ function factory () return function ()
     local total_prim_gl_trans = 0 -- Return; will indicate how many TMs most closely aligned with a beat from the *primary* grid choice.
     local total_sec_gl_trans = 0 -- Return; -same, but for the *secondary* grid choice.
 
-    local combined_discrepancies = 0
+    local combined_discrepancies = 0 -- Added/subtracted samp distances...
     local combined_ahead = 0
     local combined_lag = 0
 
@@ -668,8 +666,21 @@ function factory () return function ()
 
     -- Calculate final values to return:
     average_discrepancy = combined_discrepancies / total_trans
-    average_trans_ahead = combined_ahead / total_trans_ahead
-    average_trans_lag = combined_lag / total_trans_lag
+
+    -- Need to protect against "0/0" situations, if all TMs are either ahead or behind/lagging:
+    if total_trans_ahead ~= 0 then
+      average_trans_ahead = combined_ahead / total_trans_ahead
+    else
+      average_trans_ahead = nil
+      worst_trans_ahead = nil
+    end
+
+    if total_trans_lag ~= 0 then
+      average_trans_lag = combined_lag / total_trans_lag
+    else
+      average_trans_lag = nil
+      worst_trans_lag = nil
+    end
 
     return total_regions,
            total_trans,
@@ -802,12 +813,14 @@ function factory () return function ()
 
     Session:save_state("", false, false, false, false, false)
 
+    local regions = sel.regions:regionlist()
+
     local trans_exist = false
     local some_region_locked = false
     local locked_regions = 0 -- A counter, here.
 
-    -- Initial checks:
-    for region in sel.regions:regionlist ():iter () do
+    -- Initial checks (over the whole selection):
+    for region in regions:iter () do
 
       if region:locked() then
         locked_regions = locked_regions + 1
@@ -820,35 +833,7 @@ function factory () return function ()
 
     end
 
-    -- Define our (11) get_trans_analysis returned items *outside* the next scope:
-    local total_regions
-    local total_trans
-    local total_trans_ahead
-    local total_trans_lag
-    local average_discrepancy
-    local average_trans_ahead
-    local average_trans_lag
-    local worst_trans_ahead
-    local worst_trans_lag
-    local perf_matches
-    local near_perf_matches
-
-    if trans_exist then
-
-      total_regions,
-      total_trans,
-      total_trans_ahead,
-      total_trans_lag,
-      average_discrepancy,
-      average_trans_ahead,
-      average_trans_lag,
-      worst_trans_ahead,
-      worst_trans_lag,
-      perf_matches,
-      near_perf_matches =
-        get_trans_analysis(sel.regions:regionlist()) -- Give it the *current selection*, which is fine in this case.
-
-    else -- No transient markers were detected for the selected regions...
+    if not trans_exist then -- No transient markers were detected for the selected regions...
 
       LuaDialog.Message(
         "No existing transient markers!",
@@ -865,21 +850,142 @@ function factory () return function ()
 
     end
 
+    local unable_to_process = false
+
+    local analyze_dialog = LuaDialog.Dialog(
+      "Analyze Transients",
+      {
+      { type = "heading", title = "Please select which grid(s) you would like to compare the selected regions to:"},
+      { type = "dropdown",
+        key = "grid_lines_primary",
+        title = "Primary Grid",
+        values = {
+          ["01: The current, visible grid lines"] = "current_gl",
+          ["02: Bar"] = "bar",
+          ["03: 1/4 Note"] = "1-4",
+          ["04: 1/8 Note"] = "1-8",
+          ["05: 1/16 Note"] = "1-16",
+          ["06: 1/32 Note"] = "1-32",
+          ["07: 1/64 Note"] = "1-64",
+          ["08: 1/128 Note"] = "1-128",
+          ["09: 1/3 (8th triplet)"] = "1-3",
+          ["10: 1/6 (16th triplet)"] = "1-6",
+          ["11: 1/12 (32nd triplet)"] = "1-12",
+          ["12: 1/24 (64th triplet)"] = "1-24",
+          ["13: 1/5 (8th quintuplet)"] = "1-5",
+          ["14: 1/10 (16th quintuplet)"] = "1-10",
+          ["15: 1/20 (32nd quintuplet)"] = "1-20",
+          ["16: 1/7 (8th septuplet)"] = "1-7",
+          ["17: 1/14 (16th septuplet)"] = "1-14",
+          ["18: 1/28 (32th septuplet)"] = "1-28"
+        },
+        default = grid_lines_primary -- Defined towards the top of the script, FYI.
+      },
+      { type = "dropdown",
+        key = "grid_lines_secondary",
+        title = "Secondary Grid",
+        values = {
+          ["01: None"] = "none",
+          ["02: Bar"] = "bar",
+          ["03: 1/4 Note"] = "1-4",
+          ["04: 1/8 Note"] = "1-8",
+          ["05: 1/16 Note"] = "1-16",
+          ["06: 1/32 Note"] = "1-32",
+          ["07: 1/64 Note"] = "1-64",
+          ["08: 1/128 Note"] = "1-128",
+          ["09: 1/3 (8th triplet)"] = "1-3",
+          ["10: 1/6 (16th triplet)"] = "1-6",
+          ["11: 1/12 (32nd triplet)"] = "1-12",
+          ["12: 1/24 (64th triplet)"] = "1-24",
+          ["13: 1/5 (8th quintuplet)"] = "1-5",
+          ["14: 1/10 (16th quintuplet)"] = "1-10",
+          ["15: 1/20 (32nd quintuplet)"] = "1-20",
+          ["16: 1/7 (8th septuplet)"] = "1-7",
+          ["17: 1/14 (16th septuplet)"] = "1-14",
+          ["18: 1/28 (32th septuplet)"] = "1-28"
+        },
+        default = grid_lines_secondary
+      },
+      { type = "label", title = ""} -- Spacer. -----------------------
+      }
+    )
+
+    local analyze_result = analyze_dialog:run()
+    if not analyze_result then return end
+
+    local grid_lines_primary_choice = analyze_result["grid_lines_primary"]
+    prim_gl_code = get_beat_div_code(grid_lines_primary_choice) -- Convert to a usable number code (or string (e.g. "current_gl"))...
+
+    -- Now check if there are any current/visible grid lines, if that's what was desired:
+    if prim_gl_code == "current_gl" then
+      prim_grid_divisions = Editor:get_grid_beat_divisions(Editor:grid_type()) -- Use the *current, visible* grid lines.
+      if prim_grid_divisions == 0 then
+        unable_to_process = true
+      end
+    end
+
+    local grid_lines_secondary_choice = analyze_result["grid_lines_secondary"]
+    sec_gl_code = get_beat_div_code(grid_lines_secondary_choice) -- Same.
+
+    -- Stop everything if current_gl was chosen but it's set to "No Grid":
+    if unable_to_process then
+
+      LuaDialog.Message(
+        "No grid lines active!",
+        string.format(
+          "If you would like to use the current grid as\n" ..
+          "your primary grid reference, then please ensure\n" .. 
+          "that \"No Grid\" is not selected in the Editor."
+        ),
+        LuaDialog.MessageType.Info,
+        LuaDialog.ButtonType.Close
+      ):run()
+
+      return
+
+    end
+
+    -- Call get_trans_analysis for a large list of useful info:
+    local total_regions,
+          total_trans,
+          total_trans_ahead,
+          total_trans_lag,
+          total_prim_gl_trans,
+          total_sec_gl_trans,
+          average_discrepancy,
+          average_trans_ahead,
+          average_trans_lag,
+          worst_trans_ahead,
+          worst_trans_lag,
+          perf_matches,
+          near_perf_matches,
+          unable_to_process =
+            get_trans_analysis(regions, prim_gl_code, sec_gl_code) -- Give it the *current selection*, which is fine in this case.
+
     -- It's not crucial simply for analysis here... But to remain consistent with e.g. 'Align Globally',
-    -- we should first ensure that the value used is a *whole sample* (positive or negative).
-    -- Using this basic math, any already-whole integer sample amounts should remain the same:
+    -- we should first ensure that the value used is a *whole sample* (positive or negative):
     local average_discrepancy_round = round_samples(average_discrepancy)
+    local average_discrepancy_round_ms = (average_discrepancy_round / sample_rate) * 1000 -- Convert stuff for the popup...
 
-    -- Convert stuff for the popup:
-    local average_discrepancy_round_ms = (average_discrepancy_round / sample_rate) * 1000
+    local average_trans_ahead_round -- Scope outside of the latter blocks...
+    local average_trans_ahead_round_ms
+    local worst_trans_ahead_ms
 
-    local average_trans_ahead_round = round_samples(average_trans_ahead)
-    local average_trans_ahead_round_ms = (average_trans_ahead_round / sample_rate) * 1000
-    local average_trans_lag_round = round_samples(average_trans_lag)
-    local average_trans_lag_round_ms = (average_trans_lag_round / sample_rate) * 1000
+    local average_trans_lag_round
+    local average_trans_lag_round_ms
+    local worst_trans_lag_ms
 
-    local worst_trans_ahead_ms = (worst_trans_ahead / sample_rate) * 1000
-    local worst_trans_lag_ms = (worst_trans_lag / sample_rate) * 1000
+    if average_trans_ahead then -- I.e. if it's NOT "nil" (-as returned by get_trans_analysis)...
+      average_trans_ahead_round = round_samples(average_trans_ahead)
+      average_trans_ahead_round_ms = (average_trans_ahead_round / sample_rate) * 1000
+      worst_trans_ahead_ms = (worst_trans_ahead / sample_rate) * 1000
+    end
+
+    if average_trans_lag then
+      average_trans_lag_round = round_samples(average_trans_lag)
+      average_trans_lag_round_ms = (average_trans_lag_round / sample_rate) * 1000
+      worst_trans_lag_ms = (worst_trans_lag / sample_rate) * 1000
+    end
 
     --print("global_misalignment: " .. average_discrepancy) --------------------- debug!
     --print("average_discrepancy_round: " .. average_discrepancy_round) ---------------------
@@ -892,11 +998,39 @@ function factory () return function ()
       lock_text = tostring("\n• Positionally-locked regions: " .. locked_regions)
     end
 
-    local lag_ahead_text1 = "ahead by" ---------------------- Change to "early by"? -Need it to make more sense given the *negative* sign!
+    local lag_ahead_text1 = "early by" ---------------------- Change to "early by"? -Need it to make more sense given the *negative* sign!
                                                                                     -- -Which I'd like to keep here out of consistency.(?)
     if average_discrepancy_round > 0 then -- Some nice, conditional text. ~Great job!
       lag_ahead_text1 = "lagging by"
     end
+
+    local sec_gl_text = ""
+
+    if sec_gl_code ~= 0 then -- Keep sec_gl_text blank if "none" (i.e. -> 0) was selected as the secondary grid choice.
+      sec_gl_text = tostring("\n• Total TMs closest to a secondary GL: " .. total_sec_gl_trans)
+    end
+
+    local ahead_tm_avg_text = ""
+    local ahead_tm_worst_text = ""
+
+    if average_trans_ahead then
+      ahead_tm_avg_text = "\n\n• Ahead TMs average: " .. string.format("%.2f", average_trans_ahead_round_ms) .. " ms (" .. average_trans_ahead_round .. " samples)\n"
+      ahead_tm_worst_text = "• Worst-case ahead TM: " .. string.format("%.2f", worst_trans_ahead_ms) .. " ms (" .. worst_trans_ahead .. " samples)"
+    end
+
+    local gap = "\n"
+    if not average_trans_ahead  then
+      gap = "\n\n" -- To ensure intended spacing if there were no ahead TMs.
+    end
+
+    local lag_tm_avg_text = ""
+    local lag_tm_worst_text = ""
+
+    if average_trans_lag then
+      lag_tm_avg_text = gap .. "• Lagging TMs average: " .. string.format("%.2f", average_trans_lag_round_ms) .. " ms (" .. average_trans_lag_round .. " samples)\n"
+      lag_tm_worst_text = "• Worst-case lagging TM: " .. string.format("%.2f", worst_trans_lag_ms) .. " ms (" .. worst_trans_lag .. " samples)"
+    end
+
 
     LuaDialog.Message(
       "Transient Marker Analysis Results",
@@ -905,14 +1039,16 @@ function factory () return function ()
         "to grid-lines (GLs) is %s %.2f ms (%d sample(s)).\n\n" ..
         "• Total selected regions: %d" ..
         "%s" .. -- For the conditional 'are some regions locked' text.
-        "\n\n• Total transient markers: %d\n" ..
-        "• Total transient markers ahead: %d\n" ..
-        "• Total transient markers lagging: %d\n\n" ..
-        "• Ahead transients average: %.2f ms (%d samples)\n" ..
-        "• Worst-case ahead transient: %.2f ms (%d samples)\n\n" ..
-        "• Lagging transients average: +%.2f ms (%d samples)\n" ..
-        "• Worst-case lagging transient: +%.2f ms (%d samples)\n\n" ..
-        "• Perfect TM-to-GL matches: %d\n" ..
+        "\n\n• Total transient markers (TMs): %d\n" ..
+        "• Total TMs ahead: %d\n" ..
+        "• Total TMs lagging: %d\n" ..
+        "• Total TMs closest to a primary GL: %d" ..
+        "%s" .. -- Conditional text if a secondary grid was used at all.
+        "%s" .. -- Conditional text for each ahead/lag text...
+        "%s" .. -- (I'm including these because sometimes ALL TMs are ahead or lagging.)
+        "%s" ..
+        "%s" ..
+        "\n\n• Perfect TM-to-GL matches: %d\n" ..
         "• Near-perfect TM-to-GL matches (within %d samples): %d\n",
         lag_ahead_text1,
         average_discrepancy_round_ms,
@@ -922,14 +1058,12 @@ function factory () return function ()
         total_trans,
         total_trans_ahead,
         total_trans_lag,
-        average_trans_ahead_round_ms,
-        average_trans_ahead_round,
-        worst_trans_ahead_ms,
-        worst_trans_ahead,
-        average_trans_lag_round_ms,
-        average_trans_lag_round,
-        worst_trans_lag_ms,
-        worst_trans_lag,
+        total_prim_gl_trans,
+        sec_gl_text,
+        ahead_tm_avg_text,
+        ahead_tm_worst_text,
+        lag_tm_avg_text,
+        lag_tm_worst_text,
         perf_matches,
         near_perf_match_thresh_samp_round,
         near_perf_matches
