@@ -301,7 +301,7 @@ function factory () return function ()
     elseif grid_type == "current_gl" then
       ardour_beat_div_code = "current_gl"
     elseif grid_type == "none" then
-      ardour_beat_div_code = "none"
+      ardour_beat_div_code = 0
     elseif grid_type == "1-4" then
       ardour_beat_div_code = 1
     elseif grid_type == "1-8" then
@@ -344,9 +344,6 @@ function factory () return function ()
   -- return the nearest two grid lines, *as defined by whatever grid the user has activated in the DAW/editor currently*:
   local function get_nearest_grid_lines(marker, prim_gl_code, sec_gl_code)
 
-    print("prim_gl_code: " .. prim_gl_code)
-    print("sec_gl_code: " .. sec_gl_code)
-
     local unable_to_process = false -- To keep track of whether or not grid lines are 'active' in the editor (yet required).
     local bars_in_use = false
 
@@ -377,7 +374,7 @@ function factory () return function ()
     end
 
     -- Now establish values specific to the secondary grid choice, if any:
-    if sec_gl_code ~= "none" then
+    if sec_gl_code ~= 0 then
 
       sec_grid_divisions = sec_gl_code -- Establish the (primary) input "code" as prim_grid_divisions.
       sec_bar_mod = sec_grid_divisions == -1 and 1 or 0 -- Again, 1 implies bars; do the same mutations as above...
@@ -450,7 +447,6 @@ function factory () return function ()
 
     end
 
-    print("Ran once!")
     return prim_gl_perf_match, -- Still a bit more convenient for downstream logic (e.g. in get_discrepancy)...
            nearest_prim_gl_before,
            nearest_prim_gl_after,
@@ -469,8 +465,8 @@ function factory () return function ()
 
     local discrepancy = 0 -- Will mutate soon to either prim_gl_discrep or sec_gl_discrep, depending on which one is shorter.  And if there's a
                           -- 'tie' (-even between equal-but-opposite values, e.g. -127 & +127), then prim_gl_code will be returned as the 'winner'.
-    local prim_gl_discrep = 1000000000000000 -------------------------------------
-    local sec_gl_discrep = 1000000000000000
+    local prim_gl_discrep = 0
+    local sec_gl_discrep = 0
 
     local closest_gl_type = nil
 
@@ -483,7 +479,7 @@ function factory () return function ()
           sec_gl_perf_match,
           nearest_sec_gl_before,
           nearest_sec_gl_after,
-          unable_to_process = get_nearest_grid_lines(marker, prim_gl_code, sec_gl_code) ------------------------
+          unable_to_process = get_nearest_grid_lines(marker, prim_gl_code, sec_gl_code)
 
     if not unable_to_process then -- Skip everything if get_nearest_grid_lines says it's unable_to_process...
 
@@ -496,7 +492,7 @@ function factory () return function ()
         local closest_dist = math.min(before_dist, after_dist) -- Take whichever's the lesser amount (-closer to the TM).
 
         if closest_dist == after_dist then
-          prim_gl_closest_dist_is_after = true
+          prim_gl_closest_dist_is_after = true -- Mark to invert (to negative) later...
         end
 
         prim_gl_discrep = closest_dist
@@ -505,7 +501,7 @@ function factory () return function ()
 
       if not closest_gl_type then -- Just skip this next block if the primary grid is already perfectly aligned to this marker/transient.
 
-        if sec_gl_code ~= "none" then
+        if sec_gl_code ~= 0 then
 
           if sec_gl_perf_match then
             closest_gl_type = sec_gl_code
@@ -516,7 +512,7 @@ function factory () return function ()
             local closest_dist = math.min(before_dist, after_dist) -- Take whichever's the lesser amount (-closer to the TM).
       
             if closest_dist == after_dist then
-              sec_gl_closest_dist_is_after = true
+              sec_gl_closest_dist_is_after = true -- Mark to invert (to negative) later...
             end
       
             sec_gl_discrep = closest_dist
@@ -529,44 +525,37 @@ function factory () return function ()
 
       if not closest_gl_type then -- Re-check if closest_gl_type has been established yet... -If not, then proceed...
 
-        if sec_gl_code ~= "none" then
+        -- INVERTING THE CONVENTION (-to match a typical 'number line')!  Think of it like this now:
+        --> A *lagging* TM is *positive*, implying that *time has been added to* the nearest Grid Line's position to get to it.
+        --> An *ahead* TM is *negative*, implying that *time has been subtracted from* the nearest Grid Line's position to get to it.
 
-          if prim_gl_discrep == sec_gl_discrep then -- If the values are equal OR equal and opposite (e.g. -127 & +127), then set prim_gl_discrep as the 'winner'...
-
-            discrepancy = prim_gl_discrep
-            closest_gl_type = prim_gl_code
-
-            if prim_gl_closest_dist_is_after then
-              discrepancy = discrepancy * -1 -- Now mutate to a *NEGATIVE* value IF the "after" value was the lesser distance.
-            end                              -- (-See notes in the get_trans_analysis function for more details on this.)
-
-          else
-
-            -- Establish the 'winning' (i.e. minimum) "discrepancy" value:
-            discrepancy = math.min(prim_gl_discrep, sec_gl_discrep)
-
-            -- And then mutute (the rest of) the data accordingly:
-            if discrepancy == prim_gl_discrep then
-              closest_gl_type = prim_gl_code
-              if prim_gl_closest_dist_is_after then
-                discrepancy = discrepancy * -1
-              end
-            elseif discrepancy == sec_gl_discrep then -- Being explicit.
-              closest_gl_type = sec_gl_code
-              if sec_gl_closest_dist_is_after then
-                discrepancy = discrepancy * -1
-              end
-            end
-
-          end
-
-        else
+        -- If "none" was used for the secondary grid, or the values are equal OR 'equal and
+        -- opposite' (e.g. -127 & +127), then set prim_gl_discrep as the 'winner':
+        if sec_gl_code == 0 or prim_gl_discrep == sec_gl_discrep then
 
           discrepancy = prim_gl_discrep
           closest_gl_type = prim_gl_code
           
           if prim_gl_closest_dist_is_after then
-            discrepancy = discrepancy * -1
+            discrepancy = discrepancy * -1 -- Now mutate to a *NEGATIVE* value IF the "after" value was the lesser distance.
+          end
+
+        else
+
+          -- Establish the 'winning' (i.e. minimum) "discrepancy" value; still dealing with ONLY *positive* numbers for now:
+          discrepancy = math.min(prim_gl_discrep, sec_gl_discrep)
+
+          -- And then mutute (the rest of) the data accordingly:
+          if discrepancy == prim_gl_discrep then
+            closest_gl_type = prim_gl_code
+            if prim_gl_closest_dist_is_after then -- Again, invert it...
+              discrepancy = discrepancy * -1
+            end
+          elseif discrepancy == sec_gl_discrep then -- Being explicit.
+            closest_gl_type = sec_gl_code
+            if sec_gl_closest_dist_is_after then -- Invert it...
+              discrepancy = discrepancy * -1
+            end
           end
 
         end
@@ -579,12 +568,14 @@ function factory () return function ()
 
   end
 
-  local function get_trans_analysis(regions)
+  local function get_trans_analysis(regions, prim_gl_code, sec_gl_code)
 
     local total_regions = 0 -- Return.
     local total_trans = 0 -- Return.
     local total_trans_ahead = 0 -- Return.
     local total_trans_lag = 0 -- Return.
+    local total_prim_gl_trans = 0 -- Return.
+    local total_sec_gl_trans = 0 -- Return.
 
     local combined_discrepancies = 0
     local combined_ahead = 0
@@ -609,59 +600,78 @@ function factory () return function ()
 
         for _, transient in ipairs(user_transients) do
 
-          local perf_match, gl_type, nearest_grid_line_before, nearest_grid_line_after = get_nearest_grid_lines(transient, gl_primary, gl_secondary)
+          -- FORMER:
+          --local perf_match, gl_type, nearest_grid_line_before, nearest_grid_line_after = get_nearest_grid_lines(transient, gl_primary, gl_secondary)
+          --[[
+          local prim_gl_perf_match,
+                nearest_prim_gl_before,
+                nearest_prim_gl_after,
+                sec_gl_perf_match,
+                nearest_sec_gl_before,
+                nearest_sec_gl_after,
+                unable_to_process = get_nearest_grid_lines(marker, prim_gl_code, sec_gl_code)
+          --]]
+          local discrepancy, closest_gl_type, unable_to_process = get_discrepancy(transient, prim_gl_code, sec_gl_code)
 
           ----print("Grid line matches exactly?: " .. tostring(perf_match)) -------------------- debug!
           ----print("Nearest before: " .. nearest_grid_line_before)
           ----print("Nearest after: " .. nearest_grid_line_after)
 
-          if perf_match then
+          if not unable_to_process then
 
-            perf_matches = perf_matches + 1 -- Count instances where the input transient's position *perfectly* matches/equals (in samples) the 'before' grid_line.
-            combined_discrepancies = combined_discrepancies + 0 -- Being explicit here; not needed.
+            if discrepancy == 0 then
 
-          else
+              perf_matches = perf_matches + 1 -- Count instances where the input transient's position *perfectly* matches/equals (in samples) the 'before' grid_line.
+              combined_discrepancies = combined_discrepancies + 0 -- Being explicit here; not needed.
 
-            local before_dist = transient - nearest_grid_line_before
-            local after_dist = nearest_grid_line_after - transient
-            local closest_dist = math.min(before_dist, after_dist)
-
-            -- INVERTING THE CONVENTION (to match a typical 'number line')!  Think of it like this now:
-            --> A *lagging* TM is *positive*, implying that *time has been added to* the nearest Grid Line's position to get to it.
-            --> An *ahead* TM is *negative*, implying that *time has been subtracted from* the nearest Grid Line's position to get to it.
-
-            -- Check for near-perfect matches:
-            if closest_dist <= near_perf_match_thresh_samp_round then -- Dealing only with *positive* numbers here.
-              near_perf_matches = near_perf_matches + 1
-            end
-
-            if closest_dist == before_dist then
-
-              if worst_trans_lag < closest_dist then
-                worst_trans_lag = closest_dist -- Mutate worst_trans_lag to whatever 'worst' transient w/res to the grid_line; -NOW ALWAYS POSITIVE!
+              -- Now increase the appropriate primary or secondary GLs counter:
+              if closest_gl_type == prim_gl_code then
+                total_prim_gl_trans = total_prim_gl_trans + 1
+              else
+                total_sec_gl_trans = total_sec_gl_trans + 1
               end
 
-              combined_lag = combined_lag + closest_dist -- Add ANY to appropriate the combined list...
-              total_trans_lag = total_trans_lag + 1 -- Count it.
+            else
 
-            else -- Is the after_dist amount...
-
-              closest_dist = closest_dist * -1 -- Mutate to a *negative* value to imply that the transient is *ahead* of this nearest grid line.
-
-              if worst_trans_ahead > closest_dist then
-                worst_trans_ahead = closest_dist -- Mutate worst_trans_ahead similarly; -NOW ALWAYS NEGATIVE!
+              local positive_discrepancy = discrepancy < 0 and (discrepancy * -1) or discrepancy
+              -- Check for near-perfect matches:
+              if positive_discrepancy <= near_perf_match_thresh_samp_round then -- Dealing only with *positive* numbers here.
+                near_perf_matches = near_perf_matches + 1
               end
 
-              combined_ahead = combined_ahead + closest_dist -- Add ANY to appropriate the combined list...
-              total_trans_ahead = total_trans_ahead + 1 -- Count it.
+              if discrepancy > 0 then
+
+                if worst_trans_lag < discrepancy then
+                  worst_trans_lag = discrepancy -- Mutate worst_trans_lag to whatever 'worst' transient w/res to the grid_line; -NOW ALWAYS POSITIVE!
+                end
+
+                combined_lag = combined_lag + discrepancy -- Add ANY amount to the combined list...
+                total_trans_lag = total_trans_lag + 1 -- Count it.
+
+              else -- discrepancy < 0...
+
+                if worst_trans_ahead > discrepancy then
+                  worst_trans_ahead = discrepancy -- Mutate worst_trans_ahead similarly; -NOW ALWAYS NEGATIVE!
+                end
+
+                combined_ahead = combined_ahead + discrepancy
+                total_trans_ahead = total_trans_ahead + 1
+
+              end
+
+              combined_discrepancies = combined_discrepancies + discrepancy -- Update the 'combined discrepancies' value.
+
+              if closest_gl_type == prim_gl_code then -- And again, increase the appropriate primary or secondary GLs counter...
+                total_prim_gl_trans = total_prim_gl_trans + 1
+              else
+                total_sec_gl_trans = total_sec_gl_trans + 1
+              end
 
             end
-
-            combined_discrepancies = combined_discrepancies + closest_dist -- Update the 'combined discrepancies' value.
 
           end
 
-          total_trans = total_trans + 1 -- Keep track of transients (i.e. transient markers) encountered. -----------------------
+          total_trans = total_trans + 1 -- Keep track of 'transients' (i.e. transient markers (TMs)) encountered.
 
         end
 
@@ -680,13 +690,15 @@ function factory () return function ()
            total_trans,
            total_trans_ahead,
            total_trans_lag,
+           total_prim_gl_trans, --
+           total_sec_gl_trans, --
            average_discrepancy,
            average_trans_ahead,
            average_trans_lag,
            worst_trans_ahead,
            worst_trans_lag,
            perf_matches,
-           near_perf_matches
+           near_perf_matches,
 
   end
 
