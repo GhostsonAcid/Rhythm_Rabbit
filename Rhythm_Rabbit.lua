@@ -299,7 +299,8 @@ function factory () return function ()
     if grid_type == "bar" then
       ardour_beat_div_code = -1
     elseif grid_type == "current_gl" then
-      ardour_beat_div_code = "current_gl"
+      -- Look at the *current, visible* grid lines:
+      ardour_beat_div_code = Editor:get_grid_beat_divisions(Editor:grid_type()) -- Could return any of the other numbers.
     elseif grid_type == "none" then
       ardour_beat_div_code = 0
     elseif grid_type == "1-4" then
@@ -347,31 +348,17 @@ function factory () return function ()
     local unable_to_process = false -- To keep track of whether or not grid lines are 'active' in the editor (yet required).
     local bars_in_use = false
 
-    local prim_grid_divisions = nil
-    local prim_bar_mod = nil
-    local prim_beat_div = nil
+    local prim_grid_divisions = prim_gl_code
+    local prim_bar_mod = prim_grid_divisions == -1 and 1 or 0 -- -1 -> 1 implies *just BARS* (-not any other divisions/lines) are currently in-use/visible.
+    local prim_beat_div = prim_bar_mod == 1 and 1 or prim_grid_divisions -- Use an essentially meaningless "1" if *bars* are in use.
+
+    if prim_grid_divisions == 0 then -- This just means that no current grid lines are shown (but desired).
+      unable_to_process = true -------------------------- Handle via popup?
+    end
 
     local sec_grid_divisions = nil
     local sec_bar_mod = nil
     local sec_beat_div = nil
-
-    if prim_gl_code == "current_gl" then
-
-      prim_grid_divisions = Editor:get_grid_beat_divisions(Editor:grid_type()) -- Use the *current, visible* grid lines.
-      prim_bar_mod = prim_grid_divisions == -1 and 1 or 0 -- -1 -> 1 implies *just BARS* (-not any other divisions/lines) are currently in-use/visible.
-      prim_beat_div = prim_bar_mod == 1 and 1 or prim_grid_divisions -- Use an essentially meaningless "1" if *bars* are in use.
-
-      if prim_grid_divisions == 0 then -- This just means that no current grid lines are shown (but desired).
-        unable_to_process = true -------------------------- Handle via popup?
-      end
-
-    else
-
-      prim_grid_divisions = prim_gl_code -- Establish the (primary) input "code" as prim_grid_divisions.
-      prim_bar_mod = prim_grid_divisions == -1 and 1 or 0 -- And do the same mutations as above...
-      prim_beat_div = prim_bar_mod == 1 and 1 or prim_grid_divisions
-
-    end
 
     -- Now establish values specific to the secondary grid choice, if any:
     if sec_gl_code ~= 0 then
@@ -850,6 +837,8 @@ function factory () return function ()
 
     end
 
+    ::show_analyze_dialog:: -- Return to here after warning the user about the two grids being the same...
+
     local unable_to_process = false
 
     local analyze_dialog = LuaDialog.Dialog(
@@ -914,18 +903,33 @@ function factory () return function ()
     if not analyze_result then return end
 
     local grid_lines_primary_choice = analyze_result["grid_lines_primary"]
-    prim_gl_code = get_beat_div_code(grid_lines_primary_choice) -- Convert to a usable number code (or string (e.g. "current_gl"))...
+    prim_gl_code = get_beat_div_code(grid_lines_primary_choice) -- Convert to a usable number code...
 
     -- Now check if there are any current/visible grid lines, if that's what was desired:
-    if prim_gl_code == "current_gl" then
-      prim_grid_divisions = Editor:get_grid_beat_divisions(Editor:grid_type()) -- Use the *current, visible* grid lines.
-      if prim_grid_divisions == 0 then
-        unable_to_process = true
-      end
+    if prim_gl_code == 0 then
+      unable_to_process = true
     end
 
     local grid_lines_secondary_choice = analyze_result["grid_lines_secondary"]
     sec_gl_code = get_beat_div_code(grid_lines_secondary_choice) -- Same.
+
+    -- Prevent situations where the selected grids are identical, which could(?) mess-up uses of e.g. get_trans_analysis(?):
+    if prim_gl_code == sec_gl_code then
+
+      LuaDialog.Message(
+        "Selected grids are the same!",
+        string.format(
+          "If you would like to use a secondary grid as\n" ..
+          "an alignment reference, please ensure that\n" .. 
+          "it is different than the primary grid."
+        ),
+        LuaDialog.MessageType.Info,
+        LuaDialog.ButtonType.Close
+      ):run()
+
+      goto show_analyze_dialog
+
+    end
 
     -- Stop everything if current_gl was chosen but it's set to "No Grid":
     if unable_to_process then
@@ -1624,20 +1628,21 @@ function factory () return function ()
 
     end
 
+    ::show_split_align_cross_dialog::
+
     if not trans_exist then
 
       LuaDialog.Message(
         "No existing transient markers!",
         string.format(
           "There are currently no (visible) transient markers\n" ..
-          "on the selected region(s), and therefore none to split.\n\n" ..
-          "Press \"Close\" to return to the main window."
+          "on the selected region(s), and therefore none to split."
         ),
         LuaDialog.MessageType.Info,
         LuaDialog.ButtonType.Close
       ):run()
 
-      goto show_main_dialog -- Return to the main/initial window.
+      return
 
     elseif multi_tm_regions_counter == 0 then
 
@@ -1767,14 +1772,11 @@ function factory () return function ()
       end
 
       local grid_lines_primary_choice = split_align_cross_result["grid_lines_primary"]
-      prim_gl_code = get_beat_div_code(grid_lines_primary_choice) -- Convert to a usable number code (or string (e.g. "current_gl"))...
+      prim_gl_code = get_beat_div_code(grid_lines_primary_choice) -- Convert to a usable number code...
 
       -- Now check if there are any current/visible grid lines, if that's what was desired:
-      if prim_gl_code == "current_gl" then
-        prim_grid_divisions = Editor:get_grid_beat_divisions(Editor:grid_type()) -- Use the *current, visible* grid lines.
-        if prim_grid_divisions == 0 then
-          unable_to_process = true
-        end
+      if prim_gl_code == 0 then
+        unable_to_process = true
       end
 
       local grid_lines_secondary_choice = split_align_cross_result["grid_lines_secondary"]
@@ -1796,9 +1798,27 @@ function factory () return function ()
 
     end
 
-    ---------------------------------------------------------------------------------------------------------------------------------
-    -------------------------------------------------- FINAL CHECK & INITIAL SETUP --------------------------------------------------
-    ---------------------------------------------------------------------------------------------------------------------------------
+    ----------------------------------------------------------------------------------------------------------------------------------
+    -------------------------------------------------- FINAL CHECKS & INITIAL SETUP --------------------------------------------------
+    ----------------------------------------------------------------------------------------------------------------------------------
+
+    -- Prevent situations where the selected grids are identical, which could(?) mess-up uses of e.g. get_trans_analysis(?):
+    if prim_gl_code == sec_gl_code then
+
+      LuaDialog.Message(
+        "Selected grids are the same!",
+        string.format(
+          "If you would like to use a secondary grid as\n" ..
+          "an alignment reference, please ensure that\n" .. 
+          "it is different than the primary grid."
+        ),
+        LuaDialog.MessageType.Info,
+        LuaDialog.ButtonType.Close
+      ):run()
+
+      goto show_split_align_cross_dialog
+
+    end
 
     if unable_to_process then
 
