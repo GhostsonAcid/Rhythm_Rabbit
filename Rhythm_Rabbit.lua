@@ -574,8 +574,8 @@ function factory () return function ()
     local total_trans = 0 -- Return.
     local total_trans_ahead = 0 -- Return.
     local total_trans_lag = 0 -- Return.
-    local total_prim_gl_trans = 0 -- Return.
-    local total_sec_gl_trans = 0 -- Return.
+    local total_prim_gl_trans = 0 -- Return; will indicate how many TMs most closely aligned with a beat from the *primary* grid choice.
+    local total_sec_gl_trans = 0 -- Return; -same, but for the *secondary* grid choice.
 
     local combined_discrepancies = 0
     local combined_ahead = 0
@@ -600,22 +600,7 @@ function factory () return function ()
 
         for _, transient in ipairs(user_transients) do
 
-          -- FORMER:
-          --local perf_match, gl_type, nearest_grid_line_before, nearest_grid_line_after = get_nearest_grid_lines(transient, gl_primary, gl_secondary)
-          --[[
-          local prim_gl_perf_match,
-                nearest_prim_gl_before,
-                nearest_prim_gl_after,
-                sec_gl_perf_match,
-                nearest_sec_gl_before,
-                nearest_sec_gl_after,
-                unable_to_process = get_nearest_grid_lines(marker, prim_gl_code, sec_gl_code)
-          --]]
           local discrepancy, closest_gl_type, unable_to_process = get_discrepancy(transient, prim_gl_code, sec_gl_code)
-
-          ----print("Grid line matches exactly?: " .. tostring(perf_match)) -------------------- debug!
-          ----print("Nearest before: " .. nearest_grid_line_before)
-          ----print("Nearest after: " .. nearest_grid_line_after)
 
           if not unable_to_process then
 
@@ -671,7 +656,7 @@ function factory () return function ()
 
           end
 
-          total_trans = total_trans + 1 -- Keep track of 'transients' (i.e. transient markers (TMs)) encountered.
+          total_trans = total_trans + 1 -- Keep track of 'transients' (i.e. TMs) encountered.
 
         end
 
@@ -690,8 +675,8 @@ function factory () return function ()
            total_trans,
            total_trans_ahead,
            total_trans_lag,
-           total_prim_gl_trans, --
-           total_sec_gl_trans, --
+           total_prim_gl_trans,
+           total_sec_gl_trans,
            average_discrepancy,
            average_trans_ahead,
            average_trans_lag,
@@ -699,6 +684,7 @@ function factory () return function ()
            worst_trans_lag,
            perf_matches,
            near_perf_matches,
+           unable_to_process
 
   end
 
