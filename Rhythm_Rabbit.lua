@@ -424,16 +424,11 @@ function factory () return function ()
   -- return the nearest two grid lines, *as defined by whatever grid the user has activated in the DAW/editor currently*:
   local function get_nearest_grid_lines(marker, prim_gl_code, sec_gl_code)
 
-    local unable_to_process = false -- To keep track of whether or not grid lines are 'active' in the editor (yet required).
     local bars_in_use = false
 
     local prim_grid_divisions = prim_gl_code
     local prim_bar_mod = prim_grid_divisions == -1 and 1 or 0 -- -1 -> 1 implies *just BARS* (-not any other divisions/lines) are currently in-use/visible.
     local prim_beat_div = prim_bar_mod == 1 and 1 or prim_grid_divisions -- Use an essentially meaningless "1" if *bars* are in use.
-
-    if prim_grid_divisions == 0 then -- This just means that no current grid lines are shown (but desired).
-      unable_to_process = true -------------------------- Handle via popup?
-    end
 
     local sec_grid_divisions = nil
     local sec_bar_mod = nil
@@ -460,53 +455,49 @@ function factory () return function ()
     local nearest_sec_gl_before = nil
     local nearest_sec_gl_after = nil
 
-    if not unable_to_process then -- (-Otherwise, all returned values will be nil, and unable_to_process will be true.)
+    if prim_grid_divisions then -- Process w/res to the primary grid choice...
 
-      if prim_grid_divisions then -- Process w/res to the primary grid choice...
+      -- Establish the REQUIRED *TempoMapPoints() object* to feed into grid(); this will
+      -- be filled with our relevant "points" (i.e. grid lines) within the given search_range:
+      local nearest_prim_gls = Temporal.TempoMapPoints()
+      -- Use "math.max(0, marker_sc_pos - search_range)" to avoid a potentially negative position:
+      map:grid(nearest_prim_gls, math.max(0, marker_sc_pos - search_range), marker_sc_pos + search_range, prim_bar_mod, prim_beat_div)
 
-        -- Establish the REQUIRED *TempoMapPoints() object* to feed into grid(); this will
-        -- be filled with our relevant "points" (i.e. grid lines) within the given search_range:
-        local nearest_prim_gls = Temporal.TempoMapPoints()
-        -- Use "math.max(0, marker_sc_pos - search_range)" to avoid a potentially negative position:
-        map:grid(nearest_prim_gls, math.max(0, marker_sc_pos - search_range), marker_sc_pos + search_range, prim_bar_mod, prim_beat_div)
+      for i = 0, nearest_prim_gls:size() - 1 do -- Iterate through whatever's now in the "nearest_prim_gls" list, as returned by the use of grid()...
+                                                -- Subtract by 1 because it's starting with 0.
+        local grid_line = nearest_prim_gls:at(i):sample(sample_rate) -- Convert location of entry in nearest_grid_lines to samples.
 
-        for i = 0, nearest_prim_gls:size() - 1 do -- Iterate through whatever's now in the "nearest_prim_gls" list, as returned by the use of grid()...
-                                                  -- Subtract by 1 because it's starting with 0.
-          local grid_line = nearest_prim_gls:at(i):sample(sample_rate) -- Convert location of entry in nearest_grid_lines to samples.
-
-          if grid_line == marker then -- Will likely be more common *after* a 'global' (-or esp. a 'granular') alignment operation has taken place.
-            prim_gl_perf_match = true
-            nearest_prim_gl_before = grid_line -- Not techincally 'before', but I'd rather return something that's not nil.
-          elseif grid_line <= marker then
-            nearest_prim_gl_before = grid_line -- Keep mutating this until the last, closest (before) grid_line...
-          else
-            nearest_prim_gl_after = grid_line
-            break -- Immediately stop looking(!); all other, later grid lines are irrelevant now.
-          end
-
+        if grid_line == marker then -- Will likely be more common *after* a 'global' (-or esp. a 'granular') alignment operation has taken place.
+          prim_gl_perf_match = true
+          nearest_prim_gl_before = grid_line -- Not techincally 'before', but I'd rather return something that's not nil.
+        elseif grid_line <= marker then
+          nearest_prim_gl_before = grid_line -- Keep mutating this until the last, closest (before) grid_line...
+        else
+          nearest_prim_gl_after = grid_line
+          break -- Immediately stop looking(!); all other, later grid lines are irrelevant now.
         end
 
       end
 
-      if sec_grid_divisions then -- Now repeat for the secondary grid choice, if any...
+    end
 
-        local nearest_sec_gls = Temporal.TempoMapPoints()
-        map:grid(nearest_sec_gls, math.max(0, marker_sc_pos - search_range), marker_sc_pos + search_range, sec_bar_mod, sec_beat_div)
+    if sec_grid_divisions then -- Now repeat for the secondary grid choice, if any...
 
-        for i = 0, nearest_sec_gls:size() - 1 do
+      local nearest_sec_gls = Temporal.TempoMapPoints()
+      map:grid(nearest_sec_gls, math.max(0, marker_sc_pos - search_range), marker_sc_pos + search_range, sec_bar_mod, sec_beat_div)
 
-          local grid_line = nearest_sec_gls:at(i):sample(sample_rate)
+      for i = 0, nearest_sec_gls:size() - 1 do
 
-          if grid_line == marker then
-            sec_gl_perf_match = true
-            nearest_sec_gl_before = grid_line
-          elseif grid_line <= marker then
-            nearest_sec_gl_before = grid_line
-          else
-            nearest_sec_gl_after = grid_line
-            break -- Again, break immediately once the nearest/first "after" one is found.
-          end
+        local grid_line = nearest_sec_gls:at(i):sample(sample_rate)
 
+        if grid_line == marker then
+          sec_gl_perf_match = true
+          nearest_sec_gl_before = grid_line
+        elseif grid_line <= marker then
+          nearest_sec_gl_before = grid_line
+        else
+          nearest_sec_gl_after = grid_line
+          break -- Again, break immediately once the nearest/first "after" one is found.
         end
 
       end
@@ -516,12 +507,9 @@ function factory () return function ()
     return prim_gl_perf_match, -- Still a bit more convenient for downstream logic (e.g. in get_discrepancy)...
            nearest_prim_gl_before,
            nearest_prim_gl_after,
-
            sec_gl_perf_match, -- Same.
            nearest_sec_gl_before,
            nearest_sec_gl_after,
-
-           unable_to_process
 
   end
 
@@ -542,93 +530,88 @@ function factory () return function ()
           nearest_prim_gl_after,
           sec_gl_perf_match,
           nearest_sec_gl_before,
-          nearest_sec_gl_after,
-          unable_to_process = get_nearest_grid_lines(marker, prim_gl_code, sec_gl_code)
+          nearest_sec_gl_after = get_nearest_grid_lines(marker, prim_gl_code, sec_gl_code)
 
-    if not unable_to_process then -- Skip everything if get_nearest_grid_lines says it's unable_to_process...
+    if prim_gl_perf_match then -- Do nothing for perfect matches (-will return 0 for discrepancy)...
+      closest_gl_type = prim_gl_code
+    else
 
-      if prim_gl_perf_match then -- Do nothing for perfect matches (-will return 0 for discrepancy)...
-        closest_gl_type = prim_gl_code
-      else
+      local before_dist = marker - nearest_prim_gl_before
+      local after_dist = nearest_prim_gl_after - marker
+      local closest_dist = math.min(before_dist, after_dist) -- Take whichever's the lesser amount (-closer to the TM).
 
-        local before_dist = marker - nearest_prim_gl_before
-        local after_dist = nearest_prim_gl_after - marker
-        local closest_dist = math.min(before_dist, after_dist) -- Take whichever's the lesser amount (-closer to the TM).
-
-        if closest_dist == after_dist then
-          prim_gl_closest_dist_is_after = true -- Mark to invert (to negative) later...
-        end
-
-        prim_gl_discrep = closest_dist
-
+      if closest_dist == after_dist then
+        prim_gl_closest_dist_is_after = true -- Mark to invert (to negative) later...
       end
 
-      if not closest_gl_type then -- Just skip this next block if the primary grid is already perfectly aligned to this marker/transient.
+      prim_gl_discrep = closest_dist
 
-        if sec_gl_code ~= 0 then
+    end
 
-          if sec_gl_perf_match then
-            closest_gl_type = sec_gl_code
-          else
-      
-            local before_dist = marker - nearest_sec_gl_before
-            local after_dist = nearest_sec_gl_after - marker
-            local closest_dist = math.min(before_dist, after_dist) -- Take whichever's the lesser amount (-closer to the TM).
-      
-            if closest_dist == after_dist then
-              sec_gl_closest_dist_is_after = true -- Mark to invert (to negative) later...
-            end
-      
-            sec_gl_discrep = closest_dist
-      
-          end
+    if not closest_gl_type then -- Just skip this next block if the primary grid is already perfectly aligned to this marker/transient.
 
-        end
+      if sec_gl_code ~= 0 then
 
-      end
-
-      if not closest_gl_type then -- Re-check if closest_gl_type has been established yet... -If not, then proceed...
-
-        -- INVERTING THE CONVENTION (-to match a typical 'number line')!  Think of it like this now:
-        --> A *lagging* TM is *positive*, implying that *time has been added to* the nearest Grid Line's position to get to it.
-        --> An *ahead* TM is *negative*, implying that *time has been subtracted from* the nearest Grid Line's position to get to it.
-
-        -- If "none" was used for the secondary grid, or the values are equal OR 'equal and
-        -- opposite' (e.g. -127 & +127), then set prim_gl_discrep as the 'winner':
-        if sec_gl_code == 0 or prim_gl_discrep == sec_gl_discrep then
-
-          discrepancy = prim_gl_discrep
-          closest_gl_type = prim_gl_code
-          
-          if prim_gl_closest_dist_is_after then
-            discrepancy = discrepancy * -1 -- Now mutate to a *NEGATIVE* value IF the "after" value was the lesser distance.
-          end
-
+        if sec_gl_perf_match then
+          closest_gl_type = sec_gl_code
         else
-
-          -- Establish the 'winning' (i.e. minimum) "discrepancy" value; still dealing with ONLY *positive* numbers for now:
-          discrepancy = math.min(prim_gl_discrep, sec_gl_discrep)
-
-          -- And then mutute (the rest of) the data accordingly:
-          if discrepancy == prim_gl_discrep then
-            closest_gl_type = prim_gl_code
-            if prim_gl_closest_dist_is_after then -- Again, invert it...
-              discrepancy = discrepancy * -1
-            end
-          elseif discrepancy == sec_gl_discrep then -- Being explicit.
-            closest_gl_type = sec_gl_code
-            if sec_gl_closest_dist_is_after then -- Invert it...
-              discrepancy = discrepancy * -1
-            end
+    
+          local before_dist = marker - nearest_sec_gl_before
+          local after_dist = nearest_sec_gl_after - marker
+          local closest_dist = math.min(before_dist, after_dist) -- Take whichever's the lesser amount (-closer to the TM).
+    
+          if closest_dist == after_dist then
+            sec_gl_closest_dist_is_after = true -- Mark to invert (to negative) later...
           end
-
+    
+          sec_gl_discrep = closest_dist
+    
         end
 
       end
 
     end
 
-    return discrepancy, closest_gl_type, unable_to_process -- The last is either true or false.
+    if not closest_gl_type then -- Re-check if closest_gl_type has been established yet... -If not, then proceed...
+
+      -- INVERTING THE CONVENTION (-to match a typical 'number line')!  Think of it like this now:
+      --> A *lagging* TM is *positive*, implying that *time has been added to* the nearest Grid Line's position to get to it.
+      --> An *ahead* TM is *negative*, implying that *time has been subtracted from* the nearest Grid Line's position to get to it.
+
+      -- If "none" was used for the secondary grid, or the values are equal OR 'equal and
+      -- opposite' (e.g. -127 & +127), then set prim_gl_discrep as the 'winner':
+      if sec_gl_code == 0 or prim_gl_discrep == sec_gl_discrep then
+
+        discrepancy = prim_gl_discrep
+        closest_gl_type = prim_gl_code
+        
+        if prim_gl_closest_dist_is_after then
+          discrepancy = discrepancy * -1 -- Now mutate to a *NEGATIVE* value IF the "after" value was the lesser distance.
+        end
+
+      else
+
+        -- Establish the 'winning' (i.e. minimum) "discrepancy" value; still dealing with ONLY *positive* numbers for now:
+        discrepancy = math.min(prim_gl_discrep, sec_gl_discrep)
+
+        -- And then mutute (the rest of) the data accordingly:
+        if discrepancy == prim_gl_discrep then
+          closest_gl_type = prim_gl_code
+          if prim_gl_closest_dist_is_after then -- Again, invert it...
+            discrepancy = discrepancy * -1
+          end
+        elseif discrepancy == sec_gl_discrep then -- Being explicit.
+          closest_gl_type = sec_gl_code
+          if sec_gl_closest_dist_is_after then -- Invert it...
+            discrepancy = discrepancy * -1
+          end
+        end
+
+      end
+
+    end
+
+    return discrepancy, closest_gl_type
 
   end
 
@@ -664,58 +647,54 @@ function factory () return function ()
 
         for _, transient in ipairs(user_transients) do
 
-          local discrepancy, closest_gl_type, unable_to_process = get_discrepancy(transient, prim_gl_code, sec_gl_code)
+          local discrepancy, closest_gl_type = get_discrepancy(transient, prim_gl_code, sec_gl_code)
 
-          if not unable_to_process then
+          if discrepancy == 0 then
 
-            if discrepancy == 0 then
+            perf_matches = perf_matches + 1 -- Count instances where the input transient's position *perfectly* matches/equals (in samples) the 'before' grid_line.
+            combined_discrepancies = combined_discrepancies + 0 -- Being explicit here; not needed.
 
-              perf_matches = perf_matches + 1 -- Count instances where the input transient's position *perfectly* matches/equals (in samples) the 'before' grid_line.
-              combined_discrepancies = combined_discrepancies + 0 -- Being explicit here; not needed.
-
-              -- Now increase the appropriate primary or secondary GLs counter:
-              if closest_gl_type == prim_gl_code then
-                total_prim_gl_trans = total_prim_gl_trans + 1
-              else
-                total_sec_gl_trans = total_sec_gl_trans + 1
-              end
-
+            -- Now increase the appropriate primary or secondary GLs counter:
+            if closest_gl_type == prim_gl_code then
+              total_prim_gl_trans = total_prim_gl_trans + 1
             else
+              total_sec_gl_trans = total_sec_gl_trans + 1
+            end
 
-              local positive_discrepancy = discrepancy < 0 and (discrepancy * -1) or discrepancy
-              -- Check for near-perfect matches:
-              if positive_discrepancy <= near_perf_match_thresh_samp_round then -- Dealing only with *positive* numbers here.
-                near_perf_matches = near_perf_matches + 1
+          else
+
+            local positive_discrepancy = discrepancy < 0 and (discrepancy * -1) or discrepancy
+            -- Check for near-perfect matches:
+            if positive_discrepancy <= near_perf_match_thresh_samp_round then -- Dealing only with *positive* numbers here.
+              near_perf_matches = near_perf_matches + 1
+            end
+
+            if discrepancy > 0 then
+
+              if worst_trans_lag < discrepancy then
+                worst_trans_lag = discrepancy -- Mutate worst_trans_lag to whatever 'worst' transient w/res to the grid_line; -NOW ALWAYS POSITIVE!
               end
 
-              if discrepancy > 0 then
+              combined_lag = combined_lag + discrepancy -- Add ANY amount to the combined list...
+              total_trans_lag = total_trans_lag + 1 -- Count it.
 
-                if worst_trans_lag < discrepancy then
-                  worst_trans_lag = discrepancy -- Mutate worst_trans_lag to whatever 'worst' transient w/res to the grid_line; -NOW ALWAYS POSITIVE!
-                end
+            else -- discrepancy < 0...
 
-                combined_lag = combined_lag + discrepancy -- Add ANY amount to the combined list...
-                total_trans_lag = total_trans_lag + 1 -- Count it.
-
-              else -- discrepancy < 0...
-
-                if worst_trans_ahead > discrepancy then
-                  worst_trans_ahead = discrepancy -- Mutate worst_trans_ahead similarly; -NOW ALWAYS NEGATIVE!
-                end
-
-                combined_ahead = combined_ahead + discrepancy
-                total_trans_ahead = total_trans_ahead + 1
-
+              if worst_trans_ahead > discrepancy then
+                worst_trans_ahead = discrepancy -- Mutate worst_trans_ahead similarly; -NOW ALWAYS NEGATIVE!
               end
 
-              combined_discrepancies = combined_discrepancies + discrepancy -- Update the 'combined discrepancies' value.
+              combined_ahead = combined_ahead + discrepancy
+              total_trans_ahead = total_trans_ahead + 1
 
-              if closest_gl_type == prim_gl_code then -- And again, increase the appropriate primary or secondary GLs counter...
-                total_prim_gl_trans = total_prim_gl_trans + 1
-              else
-                total_sec_gl_trans = total_sec_gl_trans + 1
-              end
+            end
 
+            combined_discrepancies = combined_discrepancies + discrepancy -- Update the 'combined discrepancies' value.
+
+            if closest_gl_type == prim_gl_code then -- And again, increase the appropriate primary or secondary GLs counter...
+              total_prim_gl_trans = total_prim_gl_trans + 1
+            else
+              total_sec_gl_trans = total_sec_gl_trans + 1
             end
 
           end
@@ -760,8 +739,7 @@ function factory () return function ()
            worst_trans_ahead,
            worst_trans_lag,
            perf_matches,
-           near_perf_matches,
-           unable_to_process
+           near_perf_matches
 
   end
 
@@ -918,7 +896,7 @@ function factory () return function ()
 
     ::show_analyze_dialog:: -- Return to here after warning the user about the two grids being the same...
 
-    local unable_to_process = false
+    local no_current_gl = false
 
     local analyze_dialog = LuaDialog.Dialog(
       "Analyze Transients",
@@ -986,7 +964,7 @@ function factory () return function ()
 
     -- Now check if there are any current/visible grid lines, if that's what was desired:
     if prim_gl_code == 0 then
-      unable_to_process = true
+      no_current_gl = true
     end
 
     local grid_lines_secondary_choice = analyze_result["grid_lines_secondary"]
@@ -1011,7 +989,7 @@ function factory () return function ()
     end
 
     -- Stop everything if current_gl was chosen but it's set to "No Grid":
-    if unable_to_process then
+    if no_current_gl then
 
       LuaDialog.Message(
         "No grid lines active!",
@@ -1041,8 +1019,7 @@ function factory () return function ()
           worst_trans_ahead,
           worst_trans_lag,
           perf_matches,
-          near_perf_matches,
-          unable_to_process =
+          near_perf_matches =
             get_trans_analysis(regions, prim_gl_code, sec_gl_code) -- Give it the *current selection*, which is fine in this case.
 
     -- It's not crucial simply for analysis here... But to remain consistent with e.g. 'Align Globally',
@@ -1488,7 +1465,7 @@ function factory () return function ()
 
     ::show_align_global_dialog::
 
-    local unable_to_process = false
+    local no_current_gl = false
 
     local align_global_dialog = LuaDialog.Dialog(
       "Align Globally",
@@ -1556,7 +1533,7 @@ function factory () return function ()
 
     -- Now check if there are any current/visible grid lines, if that's what was desired:
     if prim_gl_code == 0 then
-      unable_to_process = true
+      no_current_gl = true
     end
 
     local grid_lines_secondary_choice = align_global_result["grid_lines_secondary"]
@@ -1580,6 +1557,23 @@ function factory () return function ()
 
     end
 
+    if no_current_gl then
+
+      LuaDialog.Message(
+        "No grid lines active!",
+        string.format(
+          "If you would like to use the current grid as\n" ..
+          "your primary grid reference, then please ensure\n" .. 
+          "that \"No Grid\" is not selected in the Editor."
+        ),
+        LuaDialog.MessageType.Info,
+        LuaDialog.ButtonType.Close
+      ):run()
+
+      return
+
+    end
+
     local total_regions,
           total_trans,
           total_trans_ahead,
@@ -1592,8 +1586,7 @@ function factory () return function ()
           worst_trans_ahead,
           worst_trans_lag,
           perf_matches,
-          near_perf_matches,
-          unable_to_process =
+          near_perf_matches =
             get_trans_analysis(sel_regions, prim_gl_code, sec_gl_code) -- Give it the *current selection*, which is fine in this case.
 
     local average_discrepancy_round = round_samples(average_discrepancy)
@@ -1803,7 +1796,7 @@ function factory () return function ()
     local multi_tm_regions_counter = 0 -- Need to detect if at least one selected region has *multiple TMs*. -Otherwise,
                                        -- no splitting can take place! -> Then recommend to use 'Adjust Alignment' or w/e.
     local some_region_locked = false
-    local unable_to_process = false -- Used for checking if *current/visible* grid lines are desired to be used, yet nonexistent.
+    local no_current_gl = false -- Used for checking if *current/visible* grid lines are desired to be used, yet nonexistent.
 
     -- Initial checks:
     for region in sel.regions:regionlist ():iter () do
@@ -1974,7 +1967,7 @@ function factory () return function ()
 
       -- Now check if there are any current/visible grid lines, if that's what was desired:
       if prim_gl_code == 0 then
-        unable_to_process = true
+        no_current_gl = true
       end
 
       local grid_lines_secondary_choice = split_align_cross_result["grid_lines_secondary"]
@@ -2018,7 +2011,7 @@ function factory () return function ()
 
     end
 
-    if unable_to_process then
+    if no_current_gl then
 
       LuaDialog.Message(
         "No grid lines active!",
@@ -2268,7 +2261,7 @@ function factory () return function ()
           local child_end_orig = nil -- Will determine when we get to the next child...
 
           -- Get the samp dist from the TM to the nearest grid line (GL); negative means the TM is ahead:
-          local tm_to_gl_samp, closest_gl_type, unable_to_process = get_discrepancy(transient, prim_gl_code, sec_gl_code)
+          local tm_to_gl_samp, closest_gl_type = get_discrepancy(transient, prim_gl_code, sec_gl_code)
           local tm_to_sp_samp = tm_to_gl_samp * misalign_frac -- Multiply by the user-defined 'misalignment' amount.
           local tm_to_sp_samp_round = round_samples(tm_to_sp_samp) -- Round it to the nearest whole sample.
 
@@ -2341,7 +2334,7 @@ function factory () return function ()
           local child_start_orig = child_pos_orig - parent_full_pos -- Initial estimate.
           local child_end_orig = nil -- Determined w/ next child.
 
-          local tm_to_gl_samp, closest_gl_type, unable_to_process = get_discrepancy(transient, prim_gl_code, sec_gl_code)
+          local tm_to_gl_samp, closest_gl_type = get_discrepancy(transient, prim_gl_code, sec_gl_code)
           local tm_to_sp_samp = tm_to_gl_samp * misalign_frac
           local tm_to_sp_samp_round = round_samples(tm_to_sp_samp)
 
@@ -2419,7 +2412,7 @@ function factory () return function ()
           local child_start_orig = child_pos_orig - parent_full_pos
           local child_end_orig = parent_end -- Also equal to child_start_orig + child_len_orig, but w/e.
 
-          local tm_to_gl_samp, closest_gl_type, unable_to_process = get_discrepancy(transient, prim_gl_code, sec_gl_code)
+          local tm_to_gl_samp, closest_gl_type = get_discrepancy(transient, prim_gl_code, sec_gl_code)
           local tm_to_sp_samp = tm_to_gl_samp * misalign_frac
           local tm_to_sp_samp_round = round_samples(tm_to_sp_samp)
 
