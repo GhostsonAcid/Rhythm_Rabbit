@@ -333,52 +333,90 @@ function factory () return function ()
 
     -- I thought it'd be nicer to just keep my own, easier-to-read terms (e.g. "1-4" instead of just "1")
   -- and then convert them to ardour-usable 'codes' like so, when necessary:
-  local function get_beat_div_code(grid_type)
+  local function get_beat_div_code_and_name(grid_type)
 
     local ardour_beat_div_code = nil
+    local beat_div_name = ""
 
     if grid_type == "bar" then
       ardour_beat_div_code = -1
+      beat_div_name = "Bar"
     elseif grid_type == "current_gl" then
       -- Look at the *current, visible* grid lines:
       ardour_beat_div_code = Editor:get_grid_beat_divisions(Editor:grid_type()) -- Could return any of the other numbers.
+      beat_div_name = ardour_beat_div_code == -1 and "Bar" or
+                      ardour_beat_div_code == 0 and "None" or
+                      ardour_beat_div_code == 1 and "1/4 Note" or
+                      ardour_beat_div_code == 2 and "1/8 Note" or
+                      ardour_beat_div_code == 4 and "1/16 Note" or
+                      ardour_beat_div_code == 8 and "1/32 Note" or
+                      ardour_beat_div_code == 16 and "1/64 Note" or
+                      ardour_beat_div_code == 32 and "1/128 Note" or
+                      ardour_beat_div_code == 3 and "1/3 (8th triplet)" or
+                      ardour_beat_div_code == 6 and "1/6 (16th triplet)" or
+                      ardour_beat_div_code == 12 and "1/12 (32nd triplet)" or
+                      ardour_beat_div_code == 24 and "1/24 (64th triplet)" or
+                      ardour_beat_div_code == 5 and "1/5 (8th quintuplet)" or
+                      ardour_beat_div_code == 10 and "1/10 (16th quintuplet)" or
+                      ardour_beat_div_code == 20 and "1/20 (32nd quintuplet)" or
+                      ardour_beat_div_code == 7 and "1/7 (8th septuplet)" or
+                      ardour_beat_div_code == 14 and "1/14 (16th septuplet)" or
+                      ardour_beat_div_code == 28 and "1/28 (32th septuplet)"
     elseif grid_type == "none" then
       ardour_beat_div_code = 0
+      beat_div_name = "None"
     elseif grid_type == "1-4" then
       ardour_beat_div_code = 1
+      beat_div_name = "1/4 Note"
     elseif grid_type == "1-8" then
       ardour_beat_div_code = 2
+      beat_div_name = "1/8 Note"
     elseif grid_type == "1-16" then
       ardour_beat_div_code = 4
+      beat_div_name = "1/16 Note"
     elseif grid_type == "1-32" then
       ardour_beat_div_code = 8
+      beat_div_name = "1/32 Note"
     elseif grid_type == "1-64" then
       ardour_beat_div_code = 16
+      beat_div_name = "1/64 Note"
     elseif grid_type == "1-128" then
       ardour_beat_div_code = 32
+      beat_div_name = "1/128 Note"
     elseif grid_type == "1-3" then
       ardour_beat_div_code = 3
+      beat_div_name = "1/3 (8th triplet)"
     elseif grid_type == "1-6" then
       ardour_beat_div_code = 6
+      beat_div_name = "1/6 (16th triplet)"
     elseif grid_type == "1-12" then
       ardour_beat_div_code = 12
+      beat_div_name = "1/12 (32nd triplet)"
     elseif grid_type == "1-24" then
       ardour_beat_div_code = 24
+      beat_div_name = "1/24 (64th triplet)"
     elseif grid_type == "1-5" then
       ardour_beat_div_code = 5
+      beat_div_name = "1/5 (8th quintuplet)"
     elseif grid_type == "1-10" then
       ardour_beat_div_code = 10
+      beat_div_name = "1/10 (16th quintuplet)"
     elseif grid_type == "1-20" then
       ardour_beat_div_code = 20
+      beat_div_name = "1/20 (32nd quintuplet)"
     elseif grid_type == "1-7" then
       ardour_beat_div_code = 7
+      beat_div_name = "1/7 (8th septuplet"
     elseif grid_type == "1-14" then
       ardour_beat_div_code = 14
+      beat_div_name = "1/14 (16th septuplet)"
     elseif grid_type == "1-28" then
       ardour_beat_div_code = 28
+      beat_div_name = "1/28 (32th septuplet)"
     end
 
-    return ardour_beat_div_code
+    
+    return ardour_beat_div_code, beat_div_name
 
   end
 
@@ -841,14 +879,14 @@ function factory () return function ()
 
     Session:save_state("", false, false, false, false, false)
 
-    local regions = sel.regions:regionlist()
+    local sel_regions = sel.regions:regionlist()
 
     local trans_exist = false
     local some_region_locked = false
     local locked_regions = 0 -- A counter, here.
 
     -- Initial checks (over the whole selection):
-    for region in regions:iter () do
+    for region in sel_regions:iter () do
 
       if region:locked() then
         locked_regions = locked_regions + 1
@@ -904,10 +942,10 @@ function factory () return function ()
           ["12: 1/24 (64th triplet)"] = "1-24",
           ["13: 1/5 (8th quintuplet)"] = "1-5",
           ["14: 1/10 (16th quintuplet)"] = "1-10",
-          ["15: 1/20 (32nd quintuplet)"] = "1-20",
-          ["16: 1/7 (8th septuplet)"] = "1-7",
-          ["17: 1/14 (16th septuplet)"] = "1-14",
-          ["18: 1/28 (32th septuplet)"] = "1-28"
+          ["15: 1/20 (32nd quintuplet)"] = "1-20"
+          --["16: 1/7 (8th septuplet)"] = "1-7", -- Essentially 'broken' in/as-of Ardour 9.11 (-i.e. grid()(?) seems to fail if these are used).
+          --["17: 1/14 (16th septuplet)"] = "1-14",
+          --["18: 1/28 (32th septuplet)"] = "1-28"
         },
         default = grid_lines_primary -- Defined towards the top of the script, FYI.
       },
@@ -929,10 +967,10 @@ function factory () return function ()
           ["12: 1/24 (64th triplet)"] = "1-24",
           ["13: 1/5 (8th quintuplet)"] = "1-5",
           ["14: 1/10 (16th quintuplet)"] = "1-10",
-          ["15: 1/20 (32nd quintuplet)"] = "1-20",
-          ["16: 1/7 (8th septuplet)"] = "1-7",
-          ["17: 1/14 (16th septuplet)"] = "1-14",
-          ["18: 1/28 (32th septuplet)"] = "1-28"
+          ["15: 1/20 (32nd quintuplet)"] = "1-20"
+          --["16: 1/7 (8th septuplet)"] = "1-7",
+          --["17: 1/14 (16th septuplet)"] = "1-14",
+          --["18: 1/28 (32th septuplet)"] = "1-28"
         },
         default = grid_lines_secondary
       },
@@ -944,7 +982,7 @@ function factory () return function ()
     if not analyze_result then return end
 
     local grid_lines_primary_choice = analyze_result["grid_lines_primary"]
-    prim_gl_code = get_beat_div_code(grid_lines_primary_choice) -- Convert to a usable number code...
+    prim_gl_code, prim_gl_name = get_beat_div_code_and_name(grid_lines_primary_choice) -- Convert to a usable number code...
 
     -- Now check if there are any current/visible grid lines, if that's what was desired:
     if prim_gl_code == 0 then
@@ -952,7 +990,7 @@ function factory () return function ()
     end
 
     local grid_lines_secondary_choice = analyze_result["grid_lines_secondary"]
-    sec_gl_code = get_beat_div_code(grid_lines_secondary_choice) -- Same.
+    sec_gl_code, sec_gl_name = get_beat_div_code_and_name(grid_lines_secondary_choice) -- Same.
 
     -- Prevent situations where the selected grids are identical, which could(?) mess-up uses of e.g. get_trans_analysis(?):
     if prim_gl_code == sec_gl_code then
@@ -1043,7 +1081,7 @@ function factory () return function ()
       lock_text = tostring("\n• Positionally-locked regions: " .. locked_regions)
     end
 
-    local lag_ahead_text1 = "early by" ---------------------- Change to "early by"? -Need it to make more sense given the *negative* sign!
+    local lag_ahead_text1 = "early by" -- Makes more sense (as opposed to "ahead by") given the *negative* sign, maybe.
                                                                                     -- -Which I'd like to keep here out of consistency.(?)
     if average_discrepancy_round > 0 then -- Some nice, conditional text. ~Great job!
       lag_ahead_text1 = "lagging by"
@@ -1137,6 +1175,7 @@ function factory () return function ()
     -- this basic logic will do (as inspired by Robin's "_region_transients.lua" snippet):
 
     local erasure_choice = "irrelevant" -- Soon mutated to something other than "irrelevant" *if* at least one transient marker is seen.
+    local ignore_thresh_ms_before = ignore_thresh_ms
 
     -- Step #1 is to deal with ALL current, *user-defined* transient markers, otherwise region:transients()
     -- will return *those* locations as well, and we'll end-up creating duplicate markers at those locations...
@@ -1193,15 +1232,15 @@ function factory () return function ()
 
     end
 
-    --print("Final ms for ignore_thresh_ms: " .. ignore_thresh_ms)
-
     local trans_mark_added_counter = 0 -- For keeping track of added markers.
     local trans_mark_not_added_counter = 0 -- For keeping track of non-added markers (due to 'positional conflict').
     local total_regions = 0 -- Counter for number of selected regions processed.
 
-    -- Now convert the desired ignore_thresh_ms to samples:
-    ignore_thresh_samp = (ignore_thresh_ms / 1000) * sample_rate -- Convert to samples given the current project's SR.
-    ignore_thresh_samp_round = round_samples(ignore_thresh_samp) -- Not strictly necessary I don't think(?); using for consistency/safety.
+    -- Now convert the desired ignore_thresh_ms (-if it differs from the default) to samples:
+    if ignore_thresh_ms ~= ignore_thresh_ms_before then -- ... This could save, what, ~0.000001sec of processing? :P o___o -___-
+      ignore_thresh_samp = (ignore_thresh_ms / 1000) * sample_rate -- Convert to samples given the current project's SR.
+      ignore_thresh_samp_round = round_samples(ignore_thresh_samp) -- Not strictly necessary I don't think(?); using for consistency/safety.
+    end
 
     if erasure_choice == "add_to" or erasure_choice == "preserve" then
 
@@ -1408,13 +1447,15 @@ function factory () return function ()
 
     Session:save_state("", false, false, false, false, false)
 
+    local sel_regions = sel.regions:regionlist()
+
     local trans_exist = false
     local some_region_locked = false
     local locked_regions_table = {}
     local locked_regions = 0 -- Counter.
 
     -- Initial checks:
-    for region in sel.regions:regionlist ():iter () do
+    for region in sel_regions:iter() do
 
       if region:locked() then
         table.insert(locked_regions_table, region)
@@ -1445,18 +1486,115 @@ function factory () return function ()
 
     end
 
+    ::show_align_global_dialog::
+
+    local unable_to_process = false
+
+    local align_global_dialog = LuaDialog.Dialog(
+      "Align Globally",
+      {
+      { type = "heading", title = "Please select which grid(s) you would like to align the selected region(s) to:"},
+      { type = "dropdown",
+        key = "grid_lines_primary",
+        title = "Primary Grid",
+        values = {
+          ["01: The current, visible grid lines"] = "current_gl",
+          ["02: Bar"] = "bar",
+          ["03: 1/4 Note"] = "1-4",
+          ["04: 1/8 Note"] = "1-8",
+          ["05: 1/16 Note"] = "1-16",
+          ["06: 1/32 Note"] = "1-32",
+          ["07: 1/64 Note"] = "1-64",
+          ["08: 1/128 Note"] = "1-128",
+          ["09: 1/3 (8th triplet)"] = "1-3",
+          ["10: 1/6 (16th triplet)"] = "1-6",
+          ["11: 1/12 (32nd triplet)"] = "1-12",
+          ["12: 1/24 (64th triplet)"] = "1-24",
+          ["13: 1/5 (8th quintuplet)"] = "1-5",
+          ["14: 1/10 (16th quintuplet)"] = "1-10",
+          ["15: 1/20 (32nd quintuplet)"] = "1-20"
+          --["16: 1/7 (8th septuplet)"] = "1-7",
+          --["17: 1/14 (16th septuplet)"] = "1-14",
+          --["18: 1/28 (32th septuplet)"] = "1-28"
+        },
+        default = grid_lines_primary -- Defined towards the top of the script, FYI.
+      },
+      { type = "dropdown",
+        key = "grid_lines_secondary",
+        title = "Secondary Grid",
+        values = {
+          ["01: None"] = "none",
+          ["02: Bar"] = "bar",
+          ["03: 1/4 Note"] = "1-4",
+          ["04: 1/8 Note"] = "1-8",
+          ["05: 1/16 Note"] = "1-16",
+          ["06: 1/32 Note"] = "1-32",
+          ["07: 1/64 Note"] = "1-64",
+          ["08: 1/128 Note"] = "1-128",
+          ["09: 1/3 (8th triplet)"] = "1-3",
+          ["10: 1/6 (16th triplet)"] = "1-6",
+          ["11: 1/12 (32nd triplet)"] = "1-12",
+          ["12: 1/24 (64th triplet)"] = "1-24",
+          ["13: 1/5 (8th quintuplet)"] = "1-5",
+          ["14: 1/10 (16th quintuplet)"] = "1-10",
+          ["15: 1/20 (32nd quintuplet)"] = "1-20"
+          --["16: 1/7 (8th septuplet)"] = "1-7",
+          --["17: 1/14 (16th septuplet)"] = "1-14",
+          --["18: 1/28 (32th septuplet)"] = "1-28"
+        },
+        default = grid_lines_secondary
+      },
+      { type = "label", title = ""} -- Spacer.
+      }
+    )
+
+    local align_global_result = align_global_dialog:run()
+    if not align_global_result then return end
+
+    local grid_lines_primary_choice = align_global_result["grid_lines_primary"]
+    prim_gl_code, prim_gl_name = get_beat_div_code_and_name(grid_lines_primary_choice) -- Convert to a usable number code...
+
+    -- Now check if there are any current/visible grid lines, if that's what was desired:
+    if prim_gl_code == 0 then
+      unable_to_process = true
+    end
+
+    local grid_lines_secondary_choice = align_global_result["grid_lines_secondary"]
+    sec_gl_code, sec_gl_name = get_beat_div_code_and_name(grid_lines_secondary_choice) -- Same.
+
+    -- Prevent situations where the selected grids are identical, which could(?) mess-up uses of e.g. get_trans_analysis(?):
+    if prim_gl_code == sec_gl_code then
+
+      LuaDialog.Message(
+        "Selected grids are the same!",
+        string.format(
+          "If you would like to use a secondary grid as\n" ..
+          "an alignment reference, please ensure that\n" .. 
+          "it is different than the primary grid."
+        ),
+        LuaDialog.MessageType.Info,
+        LuaDialog.ButtonType.Close
+      ):run()
+
+      goto show_align_global_dialog
+
+    end
+
     local total_regions,
           total_trans,
           total_trans_ahead,
           total_trans_lag,
+          total_prim_gl_trans,
+          total_sec_gl_trans,
           average_discrepancy,
           average_trans_ahead,
           average_trans_lag,
           worst_trans_ahead,
           worst_trans_lag,
           perf_matches,
-          near_perf_matches =
-            get_trans_analysis(sel.regions:regionlist()) -- Give it the *current selection*, which is fine in this case.
+          near_perf_matches,
+          unable_to_process =
+            get_trans_analysis(sel_regions, prim_gl_code, sec_gl_code) -- Give it the *current selection*, which is fine in this case.
 
     local average_discrepancy_round = round_samples(average_discrepancy)
 
@@ -1481,12 +1619,12 @@ function factory () return function ()
 
       -- 'CORE OPERATION' HERE:
       -- Now change all of the selected regions' positions by the exact same amount:
-      for region in sel.regions:regionlist ():iter () do
+      for region in sel_regions:iter() do
 
         local region_position = region:position():samples()
         local new_region_position = region_position - average_discrepancy_round -- May adjust the region_position *positively or negatively*.
 
-        region:set_position(Temporal.timepos_t(new_region_position)) -- Have to wrap in "Temporal.timepos_t"; doesn't take samples directly; also requires whole integer.
+        region:set_position(Temporal.timepos_t(new_region_position)) -- Have to wrap in "Temporal.timepos_t"; doesn't take samples directly; also requires a whole integer.
 
         local new_position_confirm = region:position():samples()
 
@@ -1500,16 +1638,19 @@ function factory () return function ()
       -- Now re-run the function to gather *new* data:
       local new_total_regions,
             new_total_trans,
-            new_total_trans_ahead, -- Use for popup.
-            new_total_trans_lag, -- Use for popup.
-            new_average_discrepancy, -- Should = 0, so don't incl? Wait... maybe later to just ask the user about re-running global alignment if is does NOT = 0. ------------
-            new_average_trans_ahead, -- Use for popup.
-            new_average_trans_lag, -- Use for popup.
-            new_worst_trans_ahead, -- Use for popup.
-            new_worst_trans_lag, -- Use for popup.
-            new_perf_matches, -- Use for popup.
-            new_near_perf_matches = -- Use for popup.
-              get_trans_analysis(sel.regions:regionlist())
+            new_total_trans_ahead,
+            new_total_trans_lag,
+            new_total_prim_gl_trans,
+            new_total_sec_gl_trans,
+            new_average_discrepancy,
+            new_average_trans_ahead,
+            new_average_trans_lag,
+            new_worst_trans_ahead,
+            new_worst_trans_lag,
+            new_perf_matches,
+            new_near_perf_matches,
+            new_unable_to_process =
+              get_trans_analysis(sel_regions, prim_gl_code, sec_gl_code)
 
       -- Now re-lock whatever regions accordingly:
       if lock_option == "unlock_lock" then
@@ -1546,12 +1687,20 @@ function factory () return function ()
         end
       end
 
-      local lag_ahead_text1 = "ahead by"
+      local lag_ahead_text1 = "early by"  -- Makes more sense (as opposed to "ahead by") given the *negative* sign, maybe.
       local lag_ahead_text2 = "pushed backward"
 
       if average_discrepancy_round > 0 then
         lag_ahead_text1 = "lagging by"
         lag_ahead_text2 = "brought forward"
+      end
+
+      local new_prim_gl_text = "" -- Only display this conditional text, too, if the secondary grid is not "none"/0.
+      local new_sec_gl_text = "" -- Conditional text relevant to the secondary 'grid lines' choice, if any.
+
+      if sec_gl_code ~= 0 then -- Keep sec_gl_text blank if "none" (i.e. -> 0) was selected as the secondary grid choice.
+        new_prim_gl_text = tostring("\n• Total TMs closest to a primary GL: " .. new_total_prim_gl_trans)
+        new_sec_gl_text = tostring("\n• Total TMs closest to a secondary GL: " .. new_total_sec_gl_trans)
       end
 
       if not failed_region then
@@ -1565,13 +1714,17 @@ function factory () return function ()
             "%.2f ms (%d sample(s)) to counteract this.\n\n" ..
             "• Total selected/repositioned regions: %d" ..
             "%s" .. -- Locked-regions-related text...
-            "\n\n• Total transient markers: %d\n" ..
-            "• New total transient markers ahead: %d\n" ..
-            "• New total transient markers lagging: %d\n\n" ..
-            "• New ahead transients average: %.2f ms (%.2f samples)\n" ..
-            "• New worst-case ahead transient: %.2f ms (%d samples)\n\n" ..
-            "• New lagging transients average: %.2f ms (%.2f samples)\n" ..
-            "• New worst-case lagging transient: %.2f ms (%d samples)\n\n" ..
+            "\n• Primary Grid Used: %s" ..
+            "\n• Secondary Grid Used: %s" ..
+            "\n\n• Total TMs: %d\n" ..
+            "• New total TMs ahead: %d\n" ..
+            "• New total TMs lagging: %d" .. -------------- Change to "behind"? -------------- Consider changing ALL instances of "lag"/"lagging"...
+            "%s" .. -- Conditional lines if a secondary grid was used at all...
+            "%s" ..
+            "\n\n• New ahead TMs average: %.2f ms (%.2f samples)\n" ..
+            "• New lagging TMs average: %.2f ms (%.2f samples)\n" ..
+            "• New worst-case ahead TM: %.2f ms (%d samples)\n" ..
+            "• New worst-case lagging TM: %.2f ms (%d samples)\n\n" ..
             "• New perfect TM-to-GL matches: %d\n" ..
             "• New near-perfect TM-to-GL matches (within %d samples): %d\n",
             lag_ahead_text1,
@@ -1582,19 +1735,23 @@ function factory () return function ()
             average_discrepancy_round_inv, -- This one too.
             total_regions, -- Total before is still the same as total 'new'/after...
             lock_text,
+            prim_gl_name,
+            sec_gl_name,
             total_trans,
             new_total_trans_ahead,
             new_total_trans_lag,
+            new_prim_gl_text, -- Conditional.
+            new_sec_gl_text, -- Conditional.
             new_average_trans_ahead_round_ms,
             new_average_trans_ahead_round,
-            new_worst_trans_ahead_ms,
-            new_worst_trans_ahead,
             new_average_trans_lag_round_ms,
             new_average_trans_lag_round,
+            new_worst_trans_ahead_ms,
+            new_worst_trans_ahead,
             new_worst_trans_lag_ms,
             new_worst_trans_lag,
             new_perf_matches,
-            near_perf_match_thresh_samp_round, -- Specify threshold amount in samples.
+            near_perf_match_thresh_samp_round, -- Specify the threshold amount in samples.
             new_near_perf_matches
           ),
           LuaDialog.MessageType.Info,
@@ -1741,10 +1898,10 @@ function factory () return function ()
             ["12: 1/24 (64th triplet)"] = "1-24",
             ["13: 1/5 (8th quintuplet)"] = "1-5",
             ["14: 1/10 (16th quintuplet)"] = "1-10",
-            ["15: 1/20 (32nd quintuplet)"] = "1-20",
-            ["16: 1/7 (8th septuplet)"] = "1-7",
-            ["17: 1/14 (16th septuplet)"] = "1-14",
-            ["18: 1/28 (32th septuplet)"] = "1-28"
+            ["15: 1/20 (32nd quintuplet)"] = "1-20"
+            --["16: 1/7 (8th septuplet)"] = "1-7",
+            --["17: 1/14 (16th septuplet)"] = "1-14",
+            --["18: 1/28 (32th septuplet)"] = "1-28"
           },
           default = grid_lines_primary -- Also defined towards the top of the script, FYI.
         },
@@ -1766,10 +1923,10 @@ function factory () return function ()
             ["12: 1/24 (64th triplet)"] = "1-24",
             ["13: 1/5 (8th quintuplet)"] = "1-5",
             ["14: 1/10 (16th quintuplet)"] = "1-10",
-            ["15: 1/20 (32nd quintuplet)"] = "1-20",
-            ["16: 1/7 (8th septuplet)"] = "1-7",
-            ["17: 1/14 (16th septuplet)"] = "1-14",
-            ["18: 1/28 (32th septuplet)"] = "1-28"
+            ["15: 1/20 (32nd quintuplet)"] = "1-20"
+            --["16: 1/7 (8th septuplet)"] = "1-7",
+            --["17: 1/14 (16th septuplet)"] = "1-14",
+            --["18: 1/28 (32th septuplet)"] = "1-28"
           },
           default = grid_lines_secondary
         },
@@ -1813,7 +1970,7 @@ function factory () return function ()
       end
 
       local grid_lines_primary_choice = split_align_cross_result["grid_lines_primary"]
-      prim_gl_code = get_beat_div_code(grid_lines_primary_choice) -- Convert to a usable number code...
+      prim_gl_code, prim_gl_name = get_beat_div_code_and_name(grid_lines_primary_choice) -- Convert to a usable number code...
 
       -- Now check if there are any current/visible grid lines, if that's what was desired:
       if prim_gl_code == 0 then
@@ -1821,7 +1978,7 @@ function factory () return function ()
       end
 
       local grid_lines_secondary_choice = split_align_cross_result["grid_lines_secondary"]
-      sec_gl_code = get_beat_div_code(grid_lines_secondary_choice) -- Same.
+      sec_gl_code, sec_gl_name = get_beat_div_code_and_name(grid_lines_secondary_choice) -- Same.
 
       local misalign_percent_choice = split_align_cross_result["misalign_percent"] -- Mutates misalign_percent accordingly.
       if misalign_percent_choice ~= misalign_percent then -- Placing in an 'if ... then' for consistency...
