@@ -509,7 +509,7 @@ function factory () return function ()
            nearest_prim_gl_after,
            sec_gl_perf_match, -- Same.
            nearest_sec_gl_before,
-           nearest_sec_gl_after,
+           nearest_sec_gl_after
 
   end
 
@@ -897,6 +897,7 @@ function factory () return function ()
     ::show_analyze_dialog:: -- Return to here after warning the user about the two grids being the same...
 
     local no_current_gl = false
+    local septuplet_use = false
 
     local analyze_dialog = LuaDialog.Dialog(
       "Analyze Transients",
@@ -970,6 +971,10 @@ function factory () return function ()
     local grid_lines_secondary_choice = analyze_result["grid_lines_secondary"]
     sec_gl_code, sec_gl_name = get_beat_div_code_and_name(grid_lines_secondary_choice) -- Same.
 
+    if prim_gl_code == 7 or prim_gl_code == 14 or prim_gl_code == 28 then
+      septuplet_use = true
+    end
+
     -- Prevent situations where the selected grids are identical, which could(?) mess-up uses of e.g. get_trans_analysis(?):
     if prim_gl_code == sec_gl_code then
 
@@ -986,6 +991,25 @@ function factory () return function ()
 
       goto show_analyze_dialog
 
+    end
+
+    if septuplet_use then
+
+      LuaDialog.Message(
+        "Septuplets not supported! : /",
+        string.format(
+          "As of Ardour v9.11, septulet grid divisions\n" ..
+          "are not fully implemented, and therefore unable\n" ..
+          "to be used by this script.\n\n" ..
+          "Please submit a bug report on the Ardour bug-tracker\n" .. 
+          "or make a comment on the IRC if this impacts you."
+        ),
+        LuaDialog.MessageType.Info,
+        LuaDialog.ButtonType.Close
+      ):run()
+
+      return -- Only makes sense to end it fully (for now), because the only way you should be able to get
+             -- this is via the *current/visible* grid. -So you have to close the script to change it. 
     end
 
     -- Stop everything if current_gl was chosen but it's set to "No Grid":
@@ -1466,6 +1490,7 @@ function factory () return function ()
     ::show_align_global_dialog::
 
     local no_current_gl = false
+    local septuplet_use = false
 
     local align_global_dialog = LuaDialog.Dialog(
       "Align Globally",
@@ -1539,6 +1564,10 @@ function factory () return function ()
     local grid_lines_secondary_choice = align_global_result["grid_lines_secondary"]
     sec_gl_code, sec_gl_name = get_beat_div_code_and_name(grid_lines_secondary_choice) -- Same.
 
+    if prim_gl_code == 7 or prim_gl_code == 14 or prim_gl_code == 28 then
+      septuplet_use = true
+    end
+
     -- Prevent situations where the selected grids are identical, which could(?) mess-up uses of e.g. get_trans_analysis(?):
     if prim_gl_code == sec_gl_code then
 
@@ -1555,6 +1584,25 @@ function factory () return function ()
 
       goto show_align_global_dialog
 
+    end
+
+    if septuplet_use then
+
+      LuaDialog.Message(
+        "Septuplets not supported! : /",
+        string.format(
+          "As of Ardour v9.11, septulet grid divisions\n" ..
+          "are not fully implemented, and therefore unable\n" ..
+          "to be used by this script.\n\n" ..
+          "Please submit a bug report on the Ardour bug-tracker\n" .. 
+          "or make a comment on the IRC if this impacts you."
+        ),
+        LuaDialog.MessageType.Info,
+        LuaDialog.ButtonType.Close
+      ):run()
+
+      return
+      
     end
 
     if no_current_gl then
@@ -1674,14 +1722,14 @@ function factory () return function ()
 
       if some_region_locked then
         if lock_option == "unlock_lock" then
-          lock_text = tostring("\n• Positionally-locked regions restored: " .. locked_regions)
+          lock_text = tostring("• Positionally-locked regions restored: " .. locked_regions .. "\n")
         elseif lock_option == "unlock" then
-          lock_text = tostring("\n• Unlocked regions: " .. locked_regions)
+          lock_text = tostring("• Unlocked regions: " .. locked_regions .. "\n")
         end
       end
 
       local lag_ahead_text1 = "early by"  -- Makes more sense (as opposed to "ahead by") given the *negative* sign, maybe.
-      local lag_ahead_text2 = "pushed backward"
+      local lag_ahead_text2 = "pushed later"
 
       if average_discrepancy_round > 0 then
         lag_ahead_text1 = "lagging by"
@@ -1705,11 +1753,11 @@ function factory () return function ()
             "grid-lines (GLs) was %s %.2f ms (%d sample(s)).\n" ..
             "The selection has now been %s by\n" ..
             "%.2f ms (%d sample(s)) to counteract this.\n\n" ..
-            "• Total selected/repositioned regions: %d" ..
+            "• Primary Grid Used: %s\n" ..
+            "• Secondary Grid Used: %s\n\n" ..
+            "• Total selected/repositioned regions: %d\n" ..
             "%s" .. -- Locked-regions-related text...
-            "\n• Primary Grid Used: %s" ..
-            "\n• Secondary Grid Used: %s" ..
-            "\n\n• Total TMs: %d\n" ..
+            "• Total TMs: %d\n" ..
             "• New total TMs ahead: %d\n" ..
             "• New total TMs lagging: %d" .. -------------- Change to "behind"? -------------- Consider changing ALL instances of "lag"/"lagging"...
             "%s" .. -- Conditional lines if a secondary grid was used at all...
@@ -1726,10 +1774,10 @@ function factory () return function ()
             lag_ahead_text2,
             average_discrepancy_round_ms_inv, -- 'Inverted' value here to make it make sense, of course...
             average_discrepancy_round_inv, -- This one too.
-            total_regions, -- Total before is still the same as total 'new'/after...
-            lock_text,
             prim_gl_name,
             sec_gl_name,
+            total_regions, -- Total before is still the same as total 'new'/after...
+            lock_text,
             total_trans,
             new_total_trans_ahead,
             new_total_trans_lag,
@@ -1797,6 +1845,7 @@ function factory () return function ()
                                        -- no splitting can take place! -> Then recommend to use 'Adjust Alignment' or w/e.
     local some_region_locked = false
     local no_current_gl = false -- Used for checking if *current/visible* grid lines are desired to be used, yet nonexistent.
+    local septuplet_use = false
 
     -- Initial checks:
     for region in sel.regions:regionlist ():iter () do
@@ -1973,6 +2022,10 @@ function factory () return function ()
       local grid_lines_secondary_choice = split_align_cross_result["grid_lines_secondary"]
       sec_gl_code, sec_gl_name = get_beat_div_code_and_name(grid_lines_secondary_choice) -- Same.
 
+      if prim_gl_code == 7 or prim_gl_code == 14 or prim_gl_code == 28 then
+        septuplet_use = true
+      end
+
       local misalign_percent_choice = split_align_cross_result["misalign_percent"] -- Mutates misalign_percent accordingly.
       if misalign_percent_choice ~= misalign_percent then -- Placing in an 'if ... then' for consistency...
         misalign_percent = misalign_percent_choice
@@ -2009,6 +2062,25 @@ function factory () return function ()
 
       goto show_split_align_cross_dialog
 
+    end
+
+    if septuplet_use then
+
+      LuaDialog.Message(
+        "Septuplets not supported! : /",
+        string.format(
+          "As of Ardour v9.11, septulet grid divisions\n" ..
+          "are not fully implemented, and therefore unable\n" ..
+          "to be used by this script.\n\n" ..
+          "Please submit a bug report on the Ardour bug-tracker\n" .. 
+          "or make a comment on the IRC if this impacts you."
+        ),
+        LuaDialog.MessageType.Info,
+        LuaDialog.ButtonType.Close
+      ):run()
+
+      return
+      
     end
 
     if no_current_gl then
