@@ -40,7 +40,7 @@ function factory () return function ()
 
   -- Split into Regions related:
   -- The default amount of time to preserve *before* each TM during spliting and 'crossfade' operations:
-  local protect_before_tm_ms = 3 -- Value in ms.
+  local protect_before_tm_ms = 3 -- Value in ms. -Minimum is 0? --------------------------------------------
 
   -- *Similar* to protect_before_tm_ms, this will ensure a certain amount of time from the beginning of a region to the onset of its SP:
   local min_before_sp_ms = 5 -- Setting at 1/2 the current crossfade default; feel free to change.
@@ -106,9 +106,9 @@ function factory () return function ()
   local crossfade_samp = (crossfade_ms / 1000) * sample_rate -- Establishing now to check against worst_trans_lag during Split, Align, & Cross...
   local crossfade_samp_round = round_samples(crossfade_samp)
 
-  ------------------------------------------------------------------
-  ------------------------- Initial Checks -------------------------
-  ------------------------------------------------------------------
+  -------------------------------------------------------------------
+  ------------------------- Debug Functions -------------------------
+  -------------------------------------------------------------------
 
   -- Set to true to enable certain pauses between processing "steps":
   local debug_pause = false
@@ -124,34 +124,6 @@ function factory () return function ()
       return true -- User hit Close; this will stop the script.
     else
       return false -- User hit OK; this will allow the script to continue as normal.
-    end
-  end
-
-  local sel = Editor:get_selection()
-  local region_list = sel and sel.regions and sel.regions:regionlist() --------------------------------------
-
-  -- Check if anything is selected:
-  if not region_list or region_list:empty() then
-    LuaDialog.Message(
-      "Nothing selected!",
-      "Please select one or more audio regions before proceeding.",
-      LuaDialog.MessageType.Warning,
-      LuaDialog.ButtonType.Close
-    ):run()
-    return
-  end
-
-  -- Alert the user if a selected region is not pure audio, thus midi:
-  for r in sel.regions:regionlist():iter() do
-    local ar = r:to_audioregion()
-    if not ar or ar:isnil() then
-      LuaDialog.Message(
-        "Invalid Selection!",
-        "MIDI notes and regions cannot\nbe handled by Rhythm Rabbit.\n\nPlease select only audio regions.\n\n",
-        LuaDialog.MessageType.Warning,
-        LuaDialog.ButtonType.Close
-      ):run()
-      return
     end
   end
 
@@ -344,24 +316,24 @@ function factory () return function ()
     elseif grid_type == "current_gl" then
       -- Look at the *current, visible* grid lines:
       ardour_beat_div_code = Editor:get_grid_beat_divisions(Editor:grid_type()) -- Could return any of the other numbers.
-      beat_div_name = ardour_beat_div_code == -1 and "Bar" or
-                      ardour_beat_div_code == 0 and "None" or
-                      ardour_beat_div_code == 1 and "1/4 Note" or
-                      ardour_beat_div_code == 2 and "1/8 Note" or
-                      ardour_beat_div_code == 4 and "1/16 Note" or
-                      ardour_beat_div_code == 8 and "1/32 Note" or
-                      ardour_beat_div_code == 16 and "1/64 Note" or
-                      ardour_beat_div_code == 32 and "1/128 Note" or
-                      ardour_beat_div_code == 3 and "1/3 (8th triplet)" or
-                      ardour_beat_div_code == 6 and "1/6 (16th triplet)" or
-                      ardour_beat_div_code == 12 and "1/12 (32nd triplet)" or
-                      ardour_beat_div_code == 24 and "1/24 (64th triplet)" or
-                      ardour_beat_div_code == 5 and "1/5 (8th quintuplet)" or
-                      ardour_beat_div_code == 10 and "1/10 (16th quintuplet)" or
-                      ardour_beat_div_code == 20 and "1/20 (32nd quintuplet)" or
-                      ardour_beat_div_code == 7 and "1/7 (8th septuplet)" or
-                      ardour_beat_div_code == 14 and "1/14 (16th septuplet)" or
-                      ardour_beat_div_code == 28 and "1/28 (32th septuplet)"
+      beat_div_name = ardour_beat_div_code == -1 and "Bar (current)" or
+                      ardour_beat_div_code == 0 and "None (current)" or
+                      ardour_beat_div_code == 1 and "1/4 Note (current)" or
+                      ardour_beat_div_code == 2 and "1/8 Note (current)" or
+                      ardour_beat_div_code == 4 and "1/16 Note (current)" or
+                      ardour_beat_div_code == 8 and "1/32 Note (current)" or
+                      ardour_beat_div_code == 16 and "1/64 Note (current)" or
+                      ardour_beat_div_code == 32 and "1/128 Note (current)" or
+                      ardour_beat_div_code == 3 and "1/3 (8th triplet) (current)" or
+                      ardour_beat_div_code == 6 and "1/6 (16th triplet) (current)" or
+                      ardour_beat_div_code == 12 and "1/12 (32nd triplet) (current)" or
+                      ardour_beat_div_code == 24 and "1/24 (64th triplet) (current)" or
+                      ardour_beat_div_code == 5 and "1/5 (8th quintuplet) (current)" or
+                      ardour_beat_div_code == 10 and "1/10 (16th quintuplet) (current)" or
+                      ardour_beat_div_code == 20 and "1/20 (32nd quintuplet) (current)" or
+                      ardour_beat_div_code == 7 and "1/7 (8th septuplet) (current)" or
+                      ardour_beat_div_code == 14 and "1/14 (16th septuplet) (current)" or
+                      ardour_beat_div_code == 28 and "1/28 (32th septuplet) (current)"
     elseif grid_type == "none" then
       ardour_beat_div_code = 0
       beat_div_name = "None"
@@ -743,6 +715,54 @@ function factory () return function ()
 
   end
 
+  -------------------------------------------------------------------------------------
+  ------------------------- Establish Global Dialog Functions -------------------------
+  -------------------------------------------------------------------------------------
+
+  local sel_regions = Editor:get_selection().regions:regionlist()
+
+  -- Check if anything is selected:
+  local function manifest_no_selection_dialog()
+
+    local no_selection = false
+
+    if not sel_regions or sel_regions:empty() then
+      LuaDialog.Message(
+        "Nothing selected!",
+        "Please select one or more audio regions before proceeding.",
+        LuaDialog.MessageType.Warning,
+        LuaDialog.ButtonType.Close
+      ):run()
+      no_selection = true
+    end
+
+    return no_selection
+
+  end
+
+  -- Alert the user if a selected region is not pure audio, thus midi:
+
+  local function manifest_midi_selection_dialog()
+
+    local midi_selection = false
+
+    for region in sel_regions:iter() do
+      local audio_region = region:to_audioregion()
+      if not audio_region or audio_region:isnil() then
+        LuaDialog.Message(
+          "Invalid Selection!",
+          "MIDI notes and regions cannot\nbe handled by Rhythm Rabbit.\n\nPlease select only audio regions.\n\n", --------------------
+          LuaDialog.MessageType.Warning,
+          LuaDialog.ButtonType.Close
+        ):run()
+        midi_selection = true
+      end
+    end
+
+    return midi_selection
+
+  end
+
   local function manifest_lock_dialog()
 
     local lock_dialog = LuaDialog.Dialog(
@@ -902,9 +922,15 @@ function factory () return function ()
 
   if main_editing_option == "analyze_trans" then
 
-    Session:save_state("", false, false, false, false, false)
+    Session:save_state("", false, false, false, false, false) -- Immediately save the session, in case something goes wrong...
 
-    local sel_regions = sel.regions:regionlist()
+    -- Check the selection (or lack thereof) via some handy functions:
+    local no_selection = manifest_no_selection_dialog()
+    local midi_selection = manifest_midi_selection_dialog()
+
+    if no_selection or midi_selection then
+      return -- Stop the script; the user needs to select something first.
+    end
 
     local trans_exist = false
     local some_region_locked = false
@@ -970,7 +996,7 @@ function factory () return function ()
           ["14: 1/10 (16th quintuplet)"] = "1-10",
           ["15: 1/20 (32nd quintuplet)"] = "1-20"
           --["16: 1/7 (8th septuplet)"] = "1-7", -- Essentially 'broken' in/as-of Ardour 9.11 (-i.e. grid()(?) seems to fail if these are used).
-          --["17: 1/14 (16th septuplet)"] = "1-14",
+          --["17: 1/14 (16th septuplet)"] = "1-14", -- Leave here for when septuplets are fixed, one day, maybe...
           --["18: 1/28 (32th septuplet)"] = "1-28"
         },
         default = grid_lines_primary -- Defined towards the top of the script, FYI.
@@ -995,7 +1021,7 @@ function factory () return function ()
           ["14: 1/10 (16th quintuplet)"] = "1-10",
           ["15: 1/20 (32nd quintuplet)"] = "1-20"
           --["16: 1/7 (8th septuplet)"] = "1-7",
-          --["17: 1/14 (16th septuplet)"] = "1-14",
+          --["17: 1/14 (16th septuplet)"] = "1-14", -- Leave here for when septuplets are fixed, one day, maybe...
           --["18: 1/28 (32th septuplet)"] = "1-28"
         },
         default = grid_lines_secondary
@@ -1054,7 +1080,7 @@ function factory () return function ()
           worst_trans_lag,
           perf_matches,
           near_perf_matches =
-            get_trans_analysis(regions, prim_gl_code, sec_gl_code) -- Give it the *current selection*, which is fine in this case.
+            get_trans_analysis(sel_regions, prim_gl_code, sec_gl_code) -- Give it the *current selection*, which is fine in this case.
 
     -- It's not crucial simply for analysis here... But to remain consistent with e.g. 'Align Globally',
     -- we should first ensure that the value used is a *whole sample* (positive or negative):
@@ -1086,16 +1112,29 @@ function factory () return function ()
     --print("worst_trans_ahead: " .. worst_trans_ahead) ---------------------
     --print("worst_trans_lag: " .. worst_trans_lag) ---------------------
 
+    local lag_ahead_text1 = "early by " -- Makes more sense (as opposed to "ahead by") given the *negative* sign, maybe.
+                                                                                    -- -Which I'd like to keep here out of consistency.(?)
+    if average_discrepancy_round > 0 then -- Some nice, conditional text. ~Great job!
+      lag_ahead_text1 = "lagging by "
+    end
+
+    local misalign_text =
+      "• The average misalignment of transient-markers (TMs)\n" ..
+      "to grid-lines (GLs) is " .. lag_ahead_text1 .. string.format("%.2f", average_discrepancy_round_ms) ..
+      " ms (" .. average_discrepancy_round .. " sample(s)).\n\n"
+
+    if average_discrepancy_round == 0 then
+      misalign_text =
+        "• The average misalignment of transient-markers (TMs)\n" ..
+        "to grid-lines (GLs) is 0 ms (0 samples). (Therefore,\n" ..
+        "this selection is considered to be \"globally aligned\"\n" ..
+        "to the alignment grid(s) you have chosen.)\n\n"
+    end
+
     local lock_text = ""
 
     if some_region_locked then
       lock_text = tostring("\n• Positionally-locked regions: " .. locked_regions)
-    end
-
-    local lag_ahead_text1 = "early by" -- Makes more sense (as opposed to "ahead by") given the *negative* sign, maybe.
-                                                                                    -- -Which I'd like to keep here out of consistency.(?)
-    if average_discrepancy_round > 0 then -- Some nice, conditional text. ~Great job!
-      lag_ahead_text1 = "lagging by"
     end
 
     local sec_gl_text = ""
@@ -1125,12 +1164,12 @@ function factory () return function ()
       lag_tm_worst_text = "• Worst-case lagging TM: " .. string.format("%.2f", worst_trans_lag_ms) .. " ms (" .. worst_trans_lag .. " samples)"
     end
 
-
     LuaDialog.Message(
       "Transient Marker Analysis Results",
       string.format(
-        "• The average misalignment of transient-markers (TMs)\n" ..
-        "to grid-lines (GLs) is %s %.2f ms (%d sample(s)).\n\n" ..
+        "%s" ..
+        "• Primary Grid Used: %s\n" ..
+        "• Secondary Grid Used: %s\n\n" ..
         "• Total selected regions: %d" ..
         "%s" .. -- For the conditional 'are some regions locked' text.
         "\n\n• Total transient markers (TMs): %d\n" ..
@@ -1144,9 +1183,9 @@ function factory () return function ()
         "%s" ..
         "\n\n• Perfect TM-to-GL matches: %d\n" ..
         "• Near-perfect TM-to-GL matches (within %d samples): %d\n",
-        lag_ahead_text1,
-        average_discrepancy_round_ms,
-        average_discrepancy_round,
+        misalign_text,
+        prim_gl_name,
+        sec_gl_name,
         total_regions,
         lock_text,
         total_trans,
@@ -1178,6 +1217,13 @@ function factory () return function ()
 
     Session:save_state("", false, false, false, false, false)
 
+    local no_selection = manifest_no_selection_dialog()
+    local midi_selection = manifest_midi_selection_dialog()
+
+    if no_selection or midi_selection then
+      return
+    end
+
     ---------------------- Need to wrap in a rev command!
 
     -- NOTE:
@@ -1192,7 +1238,7 @@ function factory () return function ()
     -- will return *those* locations as well, and we'll end-up creating duplicate markers at those locations...
 
     -- We must first check for *existing transient MARKERS*:
-    for region in sel.regions:regionlist ():iter () do
+    for region in sel_regions:iter () do
 
       if region:has_transients() then -- Boolean; returns true if so...
 
@@ -1255,7 +1301,7 @@ function factory () return function ()
 
     if erasure_choice == "add_to" or erasure_choice == "preserve" then
 
-      for region in sel.regions:regionlist ():iter () do
+      for region in sel_regions:iter () do
 
         if region:has_transients() and erasure_choice == "preserve" then
           -- Do nothing (except count it below); -the user wants it entirely preserved!
@@ -1335,7 +1381,7 @@ function factory () return function ()
 
       local prev_trans_mark = 0 -- Used to compare a previous, successfully-created (i.e. "safe") transient marker to the current one in the loop...
 
-      for region in sel.regions:regionlist ():iter () do
+      for region in sel_regions:iter() do
 
         region:clear_transients() -- Doing this to *all* regions, even if some don't have them; should be harmless.
 
@@ -1458,7 +1504,12 @@ function factory () return function ()
 
     Session:save_state("", false, false, false, false, false)
 
-    local sel_regions = sel.regions:regionlist()
+    local no_selection = manifest_no_selection_dialog()
+    local midi_selection = manifest_midi_selection_dialog()
+
+    if no_selection or midi_selection then
+      return
+    end
 
     local trans_exist = false
     local some_region_locked = false
@@ -1526,7 +1577,7 @@ function factory () return function ()
           ["14: 1/10 (16th quintuplet)"] = "1-10",
           ["15: 1/20 (32nd quintuplet)"] = "1-20"
           --["16: 1/7 (8th septuplet)"] = "1-7",
-          --["17: 1/14 (16th septuplet)"] = "1-14",
+          --["17: 1/14 (16th septuplet)"] = "1-14", -- Leave here for when septuplets are fixed, one day, maybe...
           --["18: 1/28 (32th septuplet)"] = "1-28"
         },
         default = grid_lines_primary -- Defined towards the top of the script, FYI.
@@ -1551,7 +1602,7 @@ function factory () return function ()
           ["14: 1/10 (16th quintuplet)"] = "1-10",
           ["15: 1/20 (32nd quintuplet)"] = "1-20"
           --["16: 1/7 (8th septuplet)"] = "1-7",
-          --["17: 1/14 (16th septuplet)"] = "1-14",
+          --["17: 1/14 (16th septuplet)"] = "1-14", -- Leave here for when septuplets are fixed, one day, maybe...
           --["18: 1/28 (32th septuplet)"] = "1-28"
         },
         default = grid_lines_secondary
@@ -1670,7 +1721,7 @@ function factory () return function ()
           region:set_locked(true)
         end
       elseif lock_option == "unlock_lock_all" then
-        for region in sel.regions:regionlist ():iter () do -- Re-lock/lock ALL selected regions...
+        for region in sel_regions:iter() do -- Re-lock/lock ALL selected regions...
           region:set_locked(true)
         end
       end
@@ -1772,7 +1823,7 @@ function factory () return function ()
 
       else -- Repositioning failed; -SUPER unlikely...
 
-        --print("-Something went wrong! -Repositioning failed!") ------------- debug!
+        print("-Something went wrong! -Repositioning failed!") --------------------------------- debug!
 
       end
 
@@ -1808,6 +1859,13 @@ function factory () return function ()
 
     Session:save_state("", false, false, false, false, false)
 
+    local no_selection = manifest_no_selection_dialog()
+    local midi_selection = manifest_midi_selection_dialog()
+
+    if no_selection or midi_selection then
+      return
+    end
+
     local trans_exist = false -- Basic check to bypass main loop if no TMs are present.
 
     local no_tm_regions_counter = 0 -- Counters...
@@ -1819,7 +1877,7 @@ function factory () return function ()
     local septuplet_use = false
 
     -- Initial checks:
-    for region in sel.regions:regionlist ():iter () do
+    for region in sel_regions:iter() do
 
       local user_transients, ardour_transients = differentiate_transients(region)
 
@@ -1913,7 +1971,7 @@ function factory () return function ()
             ["14: 1/10 (16th quintuplet)"] = "1-10",
             ["15: 1/20 (32nd quintuplet)"] = "1-20"
             --["16: 1/7 (8th septuplet)"] = "1-7",
-            --["17: 1/14 (16th septuplet)"] = "1-14",
+            --["17: 1/14 (16th septuplet)"] = "1-14", -- Leave here for when septuplets are fixed, one day, maybe...
             --["18: 1/28 (32th septuplet)"] = "1-28"
           },
           default = grid_lines_primary -- Also defined towards the top of the script, FYI.
@@ -1938,7 +1996,7 @@ function factory () return function ()
             ["14: 1/10 (16th quintuplet)"] = "1-10",
             ["15: 1/20 (32nd quintuplet)"] = "1-20"
             --["16: 1/7 (8th septuplet)"] = "1-7",
-            --["17: 1/14 (16th septuplet)"] = "1-14",
+            --["17: 1/14 (16th septuplet)"] = "1-14", -- Leave here for when septuplets are fixed, one day, maybe...
             --["18: 1/28 (32th septuplet)"] = "1-28"
           },
           default = grid_lines_secondary
@@ -2034,7 +2092,7 @@ function factory () return function ()
 
     -- Unlock locked regions, if necessary:
     if some_region_locked then
-      for region in sel.regions:regionlist():iter() do
+      for region in sel_regions:iter() do
         region:set_locked(false)
       end
     end
@@ -2059,7 +2117,7 @@ function factory () return function ()
     local parents = {}
     local parent_tsv_entries = {}
 
-    for parent in sel.regions:regionlist():iter() do
+    for parent in sel_regions:iter() do
 
       local parent_id = parent:to_stateful():id():to_s()
       local parent_pl = parent:playlist()
@@ -2835,6 +2893,13 @@ function factory () return function ()
 
     Session:save_state("", false, false, false, false, false)
 
+    local no_selection = manifest_no_selection_dialog()
+    local midi_selection = manifest_midi_selection_dialog()
+
+    if no_selection or midi_selection then
+      return
+    end
+
     local some_region_has_multi_trans = false -- Need to detect if any selected region has multiple transient markers on it.
     local all_have_trans = true -- Check if all regions have transients; if not, we will ask to make a new selection!(?)
     local some_region_locked = false
@@ -2842,7 +2907,7 @@ function factory () return function ()
     local locked_regions = 0 -- Counter.
 
     -- Initial checks:
-    for region in sel.regions:regionlist ():iter () do
+    for region in sel_regions:iter() do
 
       local user_transients, ardour_transients = differentiate_transients(region)
 
@@ -2980,7 +3045,7 @@ function factory () return function ()
     end
 
     -- INITIATE CORE LOGIC LOOP:
-    for region in sel.regions:regionlist ():iter () do
+    for region in sel_regions:iter() do
 
       local region_position = region:position():samples() -- Establish the region's position in absolute samples (-pretty sure absolute).
       local user_transients, ardour_transients = differentiate_transients(region) -- Get user_transients returned...
@@ -3024,7 +3089,7 @@ function factory () return function ()
         region:set_locked(true)
       end
     elseif lock_option == "unlock_lock_all" then
-      for region in sel.regions:regionlist ():iter () do -- Re-lock/lock ALL selected regions...
+      for region in sel_regions:iter() do -- Re-lock/lock ALL selected regions...
         region:set_locked(true)
       end
     end
@@ -3048,6 +3113,13 @@ function factory () return function ()
 
     Session:save_state("", false, false, false, false, false)
 
+    local no_selection = manifest_no_selection_dialog()
+    local midi_selection = manifest_midi_selection_dialog()
+
+    if no_selection or midi_selection then
+      return
+    end
+
 
   end
 
@@ -3061,9 +3133,16 @@ function factory () return function ()
 
     Session:save_state("", false, false, false, false, false)
 
+    local no_selection = manifest_no_selection_dialog()
+    local midi_selection = manifest_midi_selection_dialog()
+
+    if no_selection or midi_selection then
+      return
+    end
+
     local trans_exist = false
 
-    for region in sel.regions:regionlist ():iter () do
+    for region in sel_regions:iter() do
       if region:has_transients() then
         trans_exist = true
         break -- Break out of the loop.
@@ -3086,7 +3165,7 @@ function factory () return function ()
 
       if confirm_result then
       
-        for region in sel.regions:regionlist ():iter () do
+        for region in sel_regions:iter() do
           region:clear_transients()
         end
 
@@ -3124,6 +3203,13 @@ function factory () return function ()
   if main_editing_option == "man_overlap_cross" then
 
     Session:save_state("", false, false, false, false, false)
+
+    local no_selection = manifest_no_selection_dialog()
+    local midi_selection = manifest_midi_selection_dialog()
+
+    if no_selection or midi_selection then
+      return
+    end
 
   end
 
