@@ -773,6 +773,53 @@ function factory () return function ()
 
   end
 
+  local function manifest_same_grid_dialog()
+
+    LuaDialog.Message(
+      "Selected grids are the same!",
+      string.format(
+        "If you would like to use a secondary grid as\n" ..
+        "an alignment reference, please ensure that\n" .. 
+        "it is different than the primary grid."
+      ),
+      LuaDialog.MessageType.Info,
+      LuaDialog.ButtonType.Close
+    ):run()
+    
+  end
+
+  local function manifest_septuplet_dialog()
+
+    LuaDialog.Message(
+      "Septuplets not supported! : /",
+      string.format(
+        "As of Ardour v9.11, septulet grid divisions\n" ..
+        "are not fully implemented, and therefore unable\n" ..
+        "to be used by this script.\n\n" ..
+        "Please submit a bug report on the Ardour bug-tracker\n" .. 
+        "or make a comment on the IRC if this impacts you."
+      ),
+      LuaDialog.MessageType.Info,
+      LuaDialog.ButtonType.Close
+    ):run()
+
+  end
+
+  local function manifest_no_current_gl_dialog()
+
+    LuaDialog.Message(
+      "No grid lines active!",
+      string.format(
+        "If you would like to use the current grid as\n" ..
+        "your primary grid reference, then please ensure\n" .. 
+        "that \"No Grid\" is not selected in the Editor."
+      ),
+      LuaDialog.MessageType.Info,
+      LuaDialog.ButtonType.Close
+    ):run()
+
+  end
+
   --------------------------------------------------
   -------------- Manifest Main Popup ---------------
   --------------------------------------------------
@@ -975,60 +1022,23 @@ function factory () return function ()
       septuplet_use = true
     end
 
+    -- Stop everything if current_gl was chosen but it's set to "No Grid"; also, place this before prim_gl_code == sec_gl_code
+    -- because if the secondary grid is "none"/0, then it would manifest_same_grid_dialog() first:
+    if no_current_gl then
+      manifest_no_current_gl_dialog()
+      return
+    end
+
     -- Prevent situations where the selected grids are identical, which could(?) mess-up uses of e.g. get_trans_analysis(?):
     if prim_gl_code == sec_gl_code then
-
-      LuaDialog.Message(
-        "Selected grids are the same!",
-        string.format(
-          "If you would like to use a secondary grid as\n" ..
-          "an alignment reference, please ensure that\n" .. 
-          "it is different than the primary grid."
-        ),
-        LuaDialog.MessageType.Info,
-        LuaDialog.ButtonType.Close
-      ):run()
-
+      manifest_same_grid_dialog()
       goto show_analyze_dialog
-
     end
 
     if septuplet_use then
-
-      LuaDialog.Message(
-        "Septuplets not supported! : /",
-        string.format(
-          "As of Ardour v9.11, septulet grid divisions\n" ..
-          "are not fully implemented, and therefore unable\n" ..
-          "to be used by this script.\n\n" ..
-          "Please submit a bug report on the Ardour bug-tracker\n" .. 
-          "or make a comment on the IRC if this impacts you."
-        ),
-        LuaDialog.MessageType.Info,
-        LuaDialog.ButtonType.Close
-      ):run()
-
+      manifest_septuplet_dialog()
       return -- Only makes sense to end it fully (for now), because the only way you should be able to get
-             -- this is via the *current/visible* grid. -So you have to close the script to change it. 
-    end
-
-    -- Stop everything if current_gl was chosen but it's set to "No Grid":
-    if no_current_gl then
-
-      LuaDialog.Message(
-        "No grid lines active!",
-        string.format(
-          "If you would like to use the current grid as\n" ..
-          "your primary grid reference, then please ensure\n" .. 
-          "that \"No Grid\" is not selected in the Editor."
-        ),
-        LuaDialog.MessageType.Info,
-        LuaDialog.ButtonType.Close
-      ):run()
-
-      return
-
-    end
+    end      -- this is via the *current/visible* grid. -So you have to close the script to change it.
 
     -- Call get_trans_analysis for a large list of useful info:
     local total_regions,
@@ -1568,58 +1578,19 @@ function factory () return function ()
       septuplet_use = true
     end
 
-    -- Prevent situations where the selected grids are identical, which could(?) mess-up uses of e.g. get_trans_analysis(?):
+    if no_current_gl then
+      manifest_no_current_gl_dialog()
+      return
+    end
+
     if prim_gl_code == sec_gl_code then
-
-      LuaDialog.Message(
-        "Selected grids are the same!",
-        string.format(
-          "If you would like to use a secondary grid as\n" ..
-          "an alignment reference, please ensure that\n" .. 
-          "it is different than the primary grid."
-        ),
-        LuaDialog.MessageType.Info,
-        LuaDialog.ButtonType.Close
-      ):run()
-
+      manifest_same_grid_dialog()
       goto show_align_global_dialog
-
     end
 
     if septuplet_use then
-
-      LuaDialog.Message(
-        "Septuplets not supported! : /",
-        string.format(
-          "As of Ardour v9.11, septulet grid divisions\n" ..
-          "are not fully implemented, and therefore unable\n" ..
-          "to be used by this script.\n\n" ..
-          "Please submit a bug report on the Ardour bug-tracker\n" .. 
-          "or make a comment on the IRC if this impacts you."
-        ),
-        LuaDialog.MessageType.Info,
-        LuaDialog.ButtonType.Close
-      ):run()
-
+      manifest_septuplet_dialog()
       return
-      
-    end
-
-    if no_current_gl then
-
-      LuaDialog.Message(
-        "No grid lines active!",
-        string.format(
-          "If you would like to use the current grid as\n" ..
-          "your primary grid reference, then please ensure\n" .. 
-          "that \"No Grid\" is not selected in the Editor."
-        ),
-        LuaDialog.MessageType.Info,
-        LuaDialog.ButtonType.Close
-      ):run()
-
-      return
-
     end
 
     local total_regions,
@@ -2046,58 +2017,19 @@ function factory () return function ()
     -------------------------------------------------- FINAL CHECKS & INITIAL SETUP --------------------------------------------------
     ----------------------------------------------------------------------------------------------------------------------------------
 
-    -- Prevent situations where the selected grids are identical, which could(?) mess-up uses of e.g. get_trans_analysis(?):
+    if no_current_gl then
+      manifest_no_current_gl_dialog()
+      return
+    end
+
     if prim_gl_code == sec_gl_code then
-
-      LuaDialog.Message(
-        "Selected grids are the same!",
-        string.format(
-          "If you would like to use a secondary grid as\n" ..
-          "an alignment reference, please ensure that\n" .. 
-          "it is different than the primary grid."
-        ),
-        LuaDialog.MessageType.Info,
-        LuaDialog.ButtonType.Close
-      ):run()
-
+      manifest_same_grid_dialog()
       goto show_split_align_cross_dialog
-
     end
 
     if septuplet_use then
-
-      LuaDialog.Message(
-        "Septuplets not supported! : /",
-        string.format(
-          "As of Ardour v9.11, septulet grid divisions\n" ..
-          "are not fully implemented, and therefore unable\n" ..
-          "to be used by this script.\n\n" ..
-          "Please submit a bug report on the Ardour bug-tracker\n" .. 
-          "or make a comment on the IRC if this impacts you."
-        ),
-        LuaDialog.MessageType.Info,
-        LuaDialog.ButtonType.Close
-      ):run()
-
+      manifest_septuplet_dialog()
       return
-      
-    end
-
-    if no_current_gl then
-
-      LuaDialog.Message(
-        "No grid lines active!",
-        string.format(
-          "If you would like to use the current grid as\n" ..
-          "your primary grid reference, then please ensure\n" .. 
-          "that \"No Grid\" is not selected in the Editor."
-        ),
-        LuaDialog.MessageType.Info,
-        LuaDialog.ButtonType.Close
-      ):run()
-
-      return
-
     end
 
     -- Unlock locked regions, if necessary:
