@@ -160,34 +160,74 @@ function factory () return function ()
   -------------------------------------------------------------------------------------
 
   -- Function to 'normalize' a given path: ----------------------------------------------------- Need? I don't think so...
-  local function normalize_path(path)
-    return path:gsub("\\", "/"):gsub("/+", "/"):gsub("^%./", ""):gsub("/$", "")
-  end
+  --local function normalize_path(path)
+    --return path:gsub("\\", "/"):gsub("/+", "/"):gsub("^%./", ""):gsub("/$", "")
+  --end
 
-  local orig_session = Session:path()
-  local orig_snapshot = Session:snap_name()
+  local local_snapshot_name = Session:snap_name():gsub("%s", "_") -- :gsub("[%c%p%s]", "_") -Former. -Now just getting rid of spaces.
+  local tsv_path = ARDOUR.LuaAPI.build_filename(Session:path(), "RhythmRabbit_IDs_(" .. local_snapshot_name .. ").tsv")
 
   -- A function to split a given TSV line into a table of fields, preserving empty/trailing values: ----------------------------------
-  local function split_tsv(line)
+  -- Could put directly into get_tsv_entries if it's not going to be used anywhere else? Hmm... --------------------
+  local function split_tsv_line(line)
     local fields = {}
     local i = 1
     for field in line:gmatch("([^\t]*)\t?") do
       fields[i] = field
       i = i + 1
+      --print("field: " .. field) ------------------------------ debug
     end
     return fields
   end
 
-  local local_snapshot_name = Session:snap_name():gsub("[%c%p%s]", "_") ----------------------------------
-  local tsv_path = ARDOUR.LuaAPI.build_filename(Session:path(), "RhythmFox_IDs_(" .. local_snapshot_name .. ").tsv")
+  local function get_tsv_entries()
+
+    local current_tsv_entries = {}
+    local file_read = io.open(tsv_path, "r")
+
+    if file_read then -- Will skip if there's no tsv file.
+
+      for line in file_read:lines() do
+        --print("RAW TSV2 LINE: ", string.format("%q", line)) ---------------------- debug!
+        if not line:match("^region_type") and not line:match("^%s*$") then -- Skip header and blank lines...
+
+          local fields = split_tsv_line(line)
+
+          local region_type = fields[1]
+          local region_id = fields[2] -- Use the region_id as the key.
+
+          table.insert(current_tsv_entries, {
+            region_type = fields[1], -- Used for adding gaps between entries in the tsv file...
+            region_id = fields[2],
+            fields_string = line -- Keep the full, original line/string.
+          })
+          
+        end
+      end
+
+      file_read:close()
+    end
+
+    return current_tsv_entries
+  end
+
+  local function find_tsv_entry(tsv_entries, region_id)
+    for _, entry in ipairs(tsv_entries) do
+      if entry.region_id == region_id then
+        return entry
+      end
+    end
+  
+    return nil
+  end
 
   -- Function to apply TSV entries/changes to disk:
-  local function flush_tsv(tsv_entries)
+  local function update_tsv(tsv_entries)
 
     local file_write = io.open(tsv_path, "w")
 
     if not file_write then
-      debug_print("flush_tsv: Failed to open the local TSV for writing!") ----------------------------------
+      debug_print("update_tsv: Failed to open the local TSV for writing!") ----------------------------------
       return
     end
 
@@ -214,19 +254,21 @@ function factory () return function ()
     }, "\t")
 
     -- Write the header + a gap:
-    file_write:write(tsv_header .. "\n\n")
+    file_write:write(tsv_header .. "\n\n\n")
 
     -- Write each entry followed by a gap only if the parent changes...
     -- I prefer including these gaps for easier readability:
-    for _, row in ipairs(tsv_entries) do
-      file_write:write(row.text .. "\n") -- Go to just the next line for each adjacent/related child region.
+    for _, line in ipairs(tsv_entries) do
+
+      file_write:write(line.fields_string .. "\n") -- Go to just the next line for each adjacent/related child region.
     
-      local is_last_child = row.region_type == "LastChild"
-      local is_parent = row.region_type == "Parent" or row.region_type == "ProtectedParent"
+      local is_last_child = line.region_type == "LastChild"
+      local is_parent = line.region_type == "Parent" or line.region_type == "ProtectedParent"
     
-      if is_last_child or is_parent then -- But add an EXTRA line/space/gap *after* Last regions, or 'isolated' Parent regions.
+      if is_last_child or is_parent then -- But add an EXTRA line/space/gap *after* LastChild regions, or ('isolated') Parent regions...
         file_write:write("\n")
       end
+
     end
 
     file_write:close()
@@ -1843,6 +1885,15 @@ function factory () return function ()
       end
     end
 
+    -- Establish our main tsv_entries table, which will soon hold all its current region entries, plus new (child/parent) ones:
+    local tsv_entries = get_tsv_entries() --------------------------------------------------
+
+    for key, value in pairs(tsv_entries) do
+      print(key, value)
+    end
+
+    --get_tsv_entries() -- Calling get_tsv_entries fills tsv_entries with existing region entries, if any.
+
     if debug_pause and debug_pause_popup("SAC: Initial Setup") then return end
 
     --------------------------------------------------------------------------------------------------------------------------------
@@ -1869,7 +1920,7 @@ function factory () return function ()
       local user_transients = {}
       local split_positions = {}
 
-      if parent:has_transients() then -- We simply won't clone regions that originally had no TMs...
+      if parent:has_transients() then -- We simply won't clone (or save to the TSV(?)) regions that originally had no TMs...
     
         -- Call differentiate_transients ONCE for this original parent region:
         user_transients = differentiate_transients(parent) -- Don't need or care about any returned ardour_transients, btw.
@@ -1932,20 +1983,20 @@ function factory () return function ()
           safe_to_operate_on -- 17
         )
 
-        print(parent_entry_info)
+        --print(parent_entry_info) ------------------------------- debug
 
-        -- Insert all 17 fields, once per parent region, directly into parent_tsv_entries:
-        table.insert(parent_tsv_entries, {
-          text = parent_entry_info, -- Main entry string.
-          region_type = region_type, -- Used for adding gaps between entries in the tsv file...
-        })
+        -- Use our find_tsv_entry function to check for this entry in the TSV:
+        if not find_tsv_entry(tsv_entries, region_id) then
+          table.insert(tsv_entries, { -- Add it to tsv_entries if it's new...
+            region_type = region_type, -- Used for adding gaps between entries in the tsv file...
+            region_id = region_id,
+            fields_string = parent_entry_info -- Main entry string.
+          })
+        end
 
       end
 
     end
-
-    -- 
-    flush_tsv(parent_tsv_entries)
 
     -- Now ensure that parents are sorted from earliest to latest:
     table.sort(parents, function(a, b)
@@ -2015,9 +2066,6 @@ function factory () return function ()
       local prev_child_pos_orig = nil
       local prev_child_start_orig = nil
 
-      print(user_transients)
-      print(#user_transients)
-
       for transient_index, transient in ipairs(user_transients) do -- There will be *one child per TM*, so we can start a loop based on user_transients...
 
         if transient_index == 1 then -- Unique handling for 'first children'; ignore any previous child...
@@ -2085,6 +2133,8 @@ function factory () return function ()
               child_start_orig = child_start_orig - start_extension_needed
             else
               safe_to_operate_on = false -- Keep track of unsafe ones! ----------- Should skip these later, and add something in a popup! --------------
+              child_pos_orig = child_pos_orig - child_start_orig -- Extend position and start to as far-left as possible.
+              child_start_orig = 0
             end
   
           end
@@ -2094,7 +2144,7 @@ function factory () return function ()
             parent_pl = parent_pl, -- Current playlist of the parent.
             parent_pos = parent_pos,
 
-            child_reg = nil, -- The exact 'region' object; will determine after cloning...
+            --child_reg = nil, -- The exact 'region' object; will determine after cloning... -----------------------------------
             child_id = nil, -- Same.
             child_type = region_type,
 
@@ -2158,7 +2208,7 @@ function factory () return function ()
             parent_pl = parent_pl,
             parent_pos = parent_pos,
 
-            child_reg = nil,
+            --child_reg = nil,
             child_id = nil,
             child_type = region_type,
 
@@ -2238,7 +2288,7 @@ function factory () return function ()
             parent_pl = parent_pl,
             parent_pos = parent_pos,
 
-            child_reg = nil,
+            --child_reg = nil,
             child_id = nil,
             child_type = region_type,
 
@@ -2421,13 +2471,15 @@ function factory () return function ()
 
     end
 
-    ------------------------------------------------------------------------------------------------------------------------
-    -------------------------------------------------- CLONE THE CHILDREN --------------------------------------------------
-    ------------------------------------------------------------------------------------------------------------------------
+    -------------------------------------------------------------------------------------------------------------------------------
+    -------------------------------------------------- CLONE & SAVE THE CHILDREN --------------------------------------------------
+    -------------------------------------------------------------------------------------------------------------------------------
 
     -- How to determine which should be FadeLinear, and which FadeConstant (or user-defined one)? Hmm...
     -- I.E., how to easily tell if certain side-by-side regions were not moved *relative* to eachother?
     -- ... Or, disregard this and just use FadeConstant (etc.) or FadeLinear for ALL fades? Hmm.....
+
+    local some_region_was_unsafe = false
 
     for _, child in ipairs(children) do
   
@@ -2441,10 +2493,15 @@ function factory () return function ()
       local child_start_new = child.child_start_new
 
       local relative_sp = child.relative_sp
-      local sp_absol_samp_pos = child_pos_new - child_start_new + relative_sp ------------------------------------------------------ Add?
+      local sp_absol_samp_pos = child_pos_new - child_start_new + relative_sp
+
+      local safe_to_operate_on = child.safe_to_operate_on
   
       local base = ARDOUR.RegionFactory.region_by_id(PBD.ID(parent_id))
       local clone = ARDOUR.RegionFactory.clone_region(base, false, false):to_audioregion()
+
+      -- Get & save the ID for the clone:
+      child.child_id = clone:to_stateful():id():to_s()
   
       --local full_len = clone:source(0):length():samples()
       clone:set_start(Temporal.timepos_t(0))
@@ -2458,7 +2515,11 @@ function factory () return function ()
       clone:set_position(Temporal.timepos_t(child_pos_new))
 
       -- Apply the Sync Position (SP), and as an *absolute samples* position:
-      clone:set_sync_position(Temporal.timepos_t(sp_absol_samp_pos))
+      if safe_to_operate_on then
+        clone:set_sync_position(Temporal.timepos_t(sp_absol_samp_pos))
+      else
+        some_region_was_unsafe = true -- Which will also leave the SP at effectively a '0 start time'...
+      end
 
       -- Alter fade data:
       if child_type == "FirstChild" then -- Don't alter the original (i.e. parent's) fade-in.
@@ -2493,7 +2554,61 @@ function factory () return function ()
       -- Finally, actually add this clone/child to the original, parent's playlist:
       parent_pl:add_region(clone, Temporal.timepos_t(child_pos_new), 1, false)
   
+      local region_type = child_type
+      local region_id = child.child_id
+      local parent_id = parent_id
+      local pos_orig = child.child_pos_orig
+      local len_orig = child.child_len_orig
+      local start_orig = child.child_start_orig
+      local end_orig = child.child_end_orig
+      local pos_new = child_pos_new
+      local len_new = child_len_new
+      local start_new = child_start_new
+      local end_new = child.child_end_new
+      local misalign_frac = child.misalign_frac
+      local relative_tm = child.relative_tm
+      local relative_sp = child.relative_sp
+      local relative_gl = child.relative_gl
+      local closest_gl_type = child.closest_gl_type
+      local safe_to_operate_on = safe_to_operate_on
+
+      local child_entry_info = string.format(
+      --  1   2   3   4   5   6   7   8   9  10  11  12  13  14  15  16  17
+        "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s",
+        region_type, -- 1
+        region_id, -- 2
+        parent_id, -- 3
+        pos_orig, -- 4
+        len_orig, -- 5
+        start_orig, -- 6
+        end_orig, -- 7
+        pos_new, -- 8
+        len_new, -- 9
+        start_new, -- 10
+        end_new, -- 11
+        misalign_frac, -- 12
+        relative_tm, -- 13
+        relative_sp, -- 14
+        relative_gl, -- 15
+        closest_gl_type, -- 16
+        safe_to_operate_on -- 17
+      )
+
+      --print(child_entry_info) ------------------------------- debug
+
+      if not tsv_entries[region_id] then
+
+        table.insert(tsv_entries, {
+          region_type = region_type, -- Used for adding gaps between entries in the tsv file...
+          fields_string = child_entry_info -- Main entry string.
+        })
+
+      end
+
     end
+
+    -- ERASE & REPLACE THE EXISTING TSV FILE WITH NEW ENTRIES:
+    update_tsv(tsv_entries)
 
     if debug_pause and debug_pause_popup("SAC: Clone Children") then return end
 
@@ -2513,9 +2628,9 @@ function factory () return function ()
 
     if debug_pause and debug_pause_popup("SAC: Erase Parent Regions") then return end
 
-    -------------------------------------------------------------------------------------------------------------------
+    -----------------------------------------------------------------------------------------------------------------------
     -------------------------------------------------- COMMIT UNDO COMMAND ------------------------------------------------
-    -------------------------------------------------------------------------------------------------------------------
+    -----------------------------------------------------------------------------------------------------------------------
 
     -- Add the playlist changes to the reversible command:
     for _, playlist_before in ipairs(playlist_snapshots) do
@@ -2531,6 +2646,27 @@ function factory () return function ()
       Session:commit_reversible_command(nil)
     else
       Session:abort_reversible_command()
+    end
+
+    -------------------------------------------------------------------------------------------------------------------------
+    -------------------------------------------------- PRESENT FINAL WARNING ------------------------------------------------
+    -------------------------------------------------------------------------------------------------------------------------
+
+    if some_region_was_unsafe then
+
+      LuaDialog.Message(
+        "NOTE: Unable to apply sync position(s)!",
+        string.format(
+          "This script was unable to apply at least one necessary\n" ..
+          "sync position to a region.  This is because the relevant\n" .. 
+          "transient marker you placed was too near the start of its region.\n\n" ..
+          "Regardless, the desired alignment has been achieved for ALL regions.\n" ..
+          "-You wil just not see a sync position for the affected region(s)."
+        ),
+        LuaDialog.MessageType.Info,
+        LuaDialog.ButtonType.Close
+      ):run()
+
     end
 
   end
