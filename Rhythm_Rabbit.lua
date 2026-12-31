@@ -1893,6 +1893,20 @@ function factory () return function ()
 
     end
 
+    -- ...
+    -- Thought about using get_trans_analysis here to check if the selection had been globally aligned, and then warning the
+    -- user about it if average_discrepancy ~= 0 (-or near 0). -The 'problem' here is that 'global alignment' is only relevant
+    -- to the *exact* set of regions used DURING global alignment... -So a potential popup about it here would come-up basically
+    -- 100% of the time that a selection here didn't match the exact selection used prior for global alignment, which would
+    -- likely be a common scenario... (-Not to mention that global alignment operations might be skipped altogether for most
+    -- editors/mixers who aren't me, i.e. with my specific recordings/editing requirements. :P)
+
+    -- Therefore, I think it's best to keep these two steps/operations essentially completely separate... However, some kind
+    -- of alternative did occur to me briefly, namely keeping track of global alignment via a *field* in the local TSV file.
+    -- This would require saving (and probably updating) entries into the local TSV for ANY global alignment operation...
+    -- Still, even with that, regions marked in the TSV as 'globally aligned' could have been manually moved in the editor
+    -- at some later point, so including such a field would be more or less pointless. (TD: 2026-12-31)
+
     ::show_split_align_cross_dialog::
 
     if not trans_exist then
