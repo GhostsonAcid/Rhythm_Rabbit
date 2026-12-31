@@ -721,7 +721,6 @@ function factory () return function ()
 
   local sel_regions = Editor:get_selection().regions:regionlist()
 
-  -- Check if anything is selected:
   local function manifest_no_selection_dialog()
 
     local no_selection = false
@@ -739,8 +738,6 @@ function factory () return function ()
     return no_selection
 
   end
-
-  -- Alert the user if a selected region is not pure audio, thus midi:
 
   local function manifest_midi_selection_dialog()
 
@@ -865,7 +862,6 @@ function factory () return function ()
                                                               -- 1-3: Doing the three things in the name (-all related to each-other-), of course, but also...
                                                               -- 4: Adding SPs!
                                                               -- 5: Flip TimeDomain to BeatTime.
-                                                              -- 6: Adjusting Transparency & Layering (based on user-input).
       ["5: Adjust Alignment"] = "adj_align", -- Now with NO effect upon crossfades and region trimming???
                                               -- Or, could we PRESERVE the absolute sample positions, lengths, etc., of overlaps and crossfades? <- Not a bad idea!
                                               -- Thus, could offer:
@@ -3294,341 +3290,289 @@ function factory () return function ()
 
   end
 
-      --{ type = "label", title = "• Option 1 lets you detect and mark transients onto the selected region(s)." },
-      --{ type = "label", title = "• Option 2 will calculate how far 'off' all of the selected regions are" },
-      --{ type = "label", title = "from the tempo map's ideal, and then shift them all, collectively," },
-      --{ type = "label", title = "to acheive the most aligned result." },
-      --{ type = "label", title = "• Option 3 lets you split the selection at a specified amount before each transient." },
-      --{ type = "label", title = "• Option 4 aligns the selected regions to the tempo map according to their" },
-      --{ type = "label", title = "transient markers, and by a specified 'stength' amount (0-100%)." },
-      --{ type = "label", title = "• Option 5 creates and/or amends crossfade lengths and types between selected regions." }
-
 end end
 
-  -------------------------------------------------------------------------------------------------------
-  ------------------------------------------ Development Notes ------------------------------------------
-  -------------------------------------------------------------------------------------------------------
+--[[---------------------------------------------------------------------------------------------------
+------------------------------------------ Development Notes ------------------------------------------
+-------------------------------------------------------------------------------------------------------
 
-  --[[----------- Possible User-specified Variables --------------
+-------------- *Current* Ardour Workflow --------------
 
-  -- 'threshold' amount (-however it's used by Rhythm Ferret). .... -Might be postponing or just not including for now... :/
-  -- 'sensitivity' amount (-however it's used by Rhythm Ferret). .... -Same.
+1. Use Rhythm Ferret to detect transients until satisfied with the result. (-No ability here to *manually* edit them.)
+2. Use Rhythm Ferret to split into regions at *exactly* those detection points.
+3. RMB -> Selected Regions -> Position -> Snap Position to Grid
+4. Manually edit the rest (i.e. region-lengths, overlaps, and fades).
 
-  -- For 'global' alignment, I think nothing? -Any further adjustments should be done via *nudging*.(!)
-      -- Would simply move the region (or regions(???)) and then report by how much (e.g. present some kiond of analysis).
+Clearly, therefore, the most pressing (i.e. needed (i.e. greatly desired)) aspect here is
+the ability to automatically overlap and fade between selected regions.
 
-  -- 'split_before' amount (-ms to split *before* each transient marker, to *absolutely ensure* no split through a transient itself(!)).
+And then second, but just for me personally, a kind of 'global alignment' feature is desireable
+(but of course not critical), as the original timing from what I heard on headphones to what was
+actually being recorded in Audacity (o___o) is of course lost/completely unknown to me at this point.
+-Who knows how much latency there was, if any? -Etc...
 
-  -- 'alignment_factor' amount (-from 0 to 1 (0-100%)).
+-------------- Differences in Workflow compared to Ardour's current, built-in Abilities --------------
 
-  -- 'overlap_amount' (-ms amount to overlap and cross-fade regions by).
-  -- 'fade_distance_from_trans' (-a guaranteed ms amount (i.e. 'buffer'/space) from the end of a crossfade to a transient marker).
-      -- Ideally this matches the "split_before" ms amount!
-  -- 'crossfade_type' (-the shape type to be used).
-      -- We'd *always* lengthen/adjust the *latter* region's start accordingly.(?)
-      -- Why? -To not end-up with potential *double-transients* in some potential cases...
-      -- E.G. you could easily lengthen a region (at its end), then end-up with
-      -- a transient at that region's end, and then immediately a repeat
-      -- of that exact transient at the beginning of the next region. -Not good! -MUST avoid!!! :O
+-Trying to justify here why I should continue making this script...
+(I mean, if there's 'too' few differences, and the benefits won't be that obvious, then why do it?)
 
+1. Transient markers are *persistent* here, and this is the most important difference.
+  -- This allows for further transient-to-grid alignment operations in the future, *without re-determination of transients.*
+  -- Thus, if you've already manually, painstakingly edited the existing transients markers, they will remain.
+  -- Ensures crossfades remain at whatever specified (or updated) 'distance' from given transients.
+2. Transient markers do NOT necessarily imply region split locations.
+3. 'Transient Analysis' is a convenient tool for checking overall transient 'tightness' from song-to-song or part-to-part.
 
-  -------------- *Current* Ardour Workflow --------------
+-------------- Other Ideas/Notes --------------
 
-  -- 1. Use Rhythm Ferret to detect transients until satisfied with the result.
-  -- 2. Use Rhythm Ferret to split into regions at *exactly* those detection points.
-  -- 3. RMB -> Selected Regions -> Position -> Snap Position to Grid
-  -- 4. Manually edit the rest (i.e. region-lengths, overlaps, and fades).
+Paul has now confirmed to me (on the IRC) that iterating through the playlist like this should return regions
+in chronological order (earliest to latest) and then by *index layer*:
+Quoting him directly: "yes, playlists are arranged in temporal order, then layer order", and
+"i.e. if there are two regions placed at the same position, they will (or should be) occur in layer order (reversed, bottom to top)".
 
-  -- Clearly, therefore, the most pressing (i.e. needed (i.e. greatly desired)) aspect here is
-  -- the ability to automatically overlap and fade between selected regions.
+1. You could have a persisent .tsv(?) log, one per project OR snapshot(???) to keep track of ORIGINAL split-region positions.
+  - Might be useful if you aligned to 0% misalignment, say, did a bunch
+    of other editing, *then* decided you'd like to hear what 10%, etc., sound like.
+  - Setting back to 100% misaligned (i.e. original positions) would require either:
+    A: Keeping crossfades and overlaps but setting them to *linear* ('cause the sound will/should(?) be identical).
+    B: Remove overlaps and disable all relevant fades. (-Less appealing.)
+  - How to deal with situations though where additional, *MANUAL* alignment of regions (here or there) were made?
+    In those situations, you then have a mix of manual edits and auto-aligned ones... Hmm.....
+    - After awhile, I think I came up with a relatively "simple"/'straightforward' solution for this: Firstly, upon additional
+      uses of the 'Align Transients' option, scan for any discrepancies between where our script *expects* regions to be (based
+      on logged tsv info) and where they *actually* are.  If any regions DO have a positional discrepancy, offer a drop-down
+      menu to choose between:
+      A: Preserve the exact positions of ONLY the manually adjusted regions.
+      B: Reposition ALL regions based on the new strength setting.
+      ...-Seems reasonable, as manual-positioning implies you've positioned a TM/region more-or-less *exactly* where you want it.
+      ... However, something else just occurred to me... What about when the tempo map itself has been altered (e.g. ramps)?
+      Won't it look like (to our script) manual positioning has taken place for those?  Then option A^ up there is kinda pointless.
+      In this you'd want to use B^. ..........
+  - But now here's something interesting I learned tonight (2026-12-11): apparently you can essentially toggle an audio region
+    into following *"BeatTime"*, by feeding set_position() the 'musical/beat-time location' instead of samples. -You just convert it
+    first.  (-Look for the distinct, musical-notes icon that appears on a region like this.) (UPDATE: As of 12-12, Robin added
+    "set_position_time_domain" & "time_domain" to the exposed bindings. -Even easier to toggle now!) And then all of a sudden that
+    region will remain synced to the grid/tempo-map automatically!(!!!!) This is very cool and handy here indeed.  And this is now
+    where "Sync Positions" enter the 'conversation'... -Hopefully once Paul or Robin addresses a major sync positions bug I discovered
+    tonight (-don't work for a grid with multiple tempos), this script should be able to utilze them in potentially the following ways:
+    1. For any (split) region with a single (visible) TM, put a sync position (SP) at that exact place as well. ... -Wait, NO!....
+      -Put a sync position relative to the TM, and *as defined by the 'alignment stength' amount*!  So, for example, if a TM was -10ms
+      lagging-behind the nearest grid line and alignment strength was 0% for that region, you'd set the sync position +10ms in-front
+      of the TM. -If it was 75%, you'd set it +2.5ms in-front of the TM, and so on...
+    2. For any region with multiple transients, apply an SP at the first transient, or ask the user where to place?
+      ... -These first two could be their own main editing Option???
+    3. Incorporate an editing option (or part of an option) to lock/unlock the sync positions. 'Option N: Sync Position Management'
+    4. ?
 
-  -- And then second, but just for me personally, a kind of 'global alignment' feature is desireable
-  -- (but of course not critical), as the original timing from what I heard on headphones to what was
-  -- actually being recorded in Audacity (o___o) is of course lost/completely unknown to me at this point.
-  -- -Who knows how much latency there was, if any? -Etc...
+  - Actually, what about *FULL* restoration (of un-split regions)? Hmm... -Seems lame. -Let the user do that if they want to,
+    -copy full takes into another playlist beforehand... -Actually, this script could do that, maybe (-see #2). :)
 
-  -- But then, 
-
-
-  -------------- Differences in Workflow compared to Ardour's current, built-in Abilities --------------
-
-  -- Trying to justify here why I should continue making this script...
-  -- (I mean, if there's 'too' few differences, and the benefits won't be that obvious, then why do it?)
-
-  -- 1. Transient markers are *persistent* here, and this is the most important difference.
-      -- This allows for further transient-to-grid alignment operations in the future, *without re-determination of transients.*
-      -- Thus, if you've already manually, painstakingly edited the existing transients markers, they will remain.
-      -- Ensures crossfades remain at whatever specified (or updated) 'distance' from given transients.
-  -- 2. Transient markers do NOT necessarily imply region split locations.
-      -- Again, this...
-  -- 3. 'Transient Analysis' is a convenient tool for checking overall transient 'tightness' from song-to-song or part-to-part.
-
-
-  -------------- Other Ideas/Notes --------------
-
-  0.  
-    -- Paul has now confirmed to me (on the IRC) that iterating through the playlist like this should return regions
-    -- in chronological order (earliest to latest) and then by *index layer*:
-    -- Quoting him directly: "yes, playlists are arranged in temporal order, then layer order", and
-    -- "i.e. if there are two regions placed at the same position, they will (or should be) occur in layer order (reversed, bottom to top)".
-    -- Therefore, I should be able to 'catch' the two_new_regions and add their data to split_regions reliably and safely like so:
-
-
-  1. You could have a persisent .tsv(?) log, one per project OR snapshot(???) to keep track of ORIGINAL split-region positions.
-    - Might be useful if you aligned to 100% (from original positions), say, did a bunch
-      of other editing, *then* decided you'd like to hear what 90%, etc., sound like.
-    - Setting back to 0% aligned (i.e. original positions) would require either:
-      A: Keeping crossfades and overlaps but setting them to *linear* ('cause the sound will/should(?) be identical).
-      B: Remove overlaps and disable all relevant fades. (-Less appealing.)
-    - How to deal with situations though where additional, *MANUAL* alignment of regions (here or there) were made?
-      In those situations, you then have a mix of manual edits and auto-aligned ones... Hmm.....
-      - After awhile, I think I came up with a relatively "simple"/'straightforward' solution for this: Firstly, upon additional
-        uses of the 'Align Transients' option, scan for any discrepancies between where our script *expects* regions to be (based
-        on logged tsv info) and where they *actually* are.  If any regions DO have a positional discrepancy, offer a drop-down
-        menu to choose between:
-        A: Preserve the exact positions of ONLY the manually adjusted regions.
-        B: Reposition ALL regions based on the new strength setting.
-        ...-Seems reasonable, as manual-positioning implies you've positioned a TM/region more-or-less *exactly* where you want it.
-        ... However, something else just occurred to me... What about when the tempo map itself has been altered (e.g. ramps)?
-        Won't it look like (to our script) manual positioning has taken place for those?  Then option A^ up there is kinda pointless.
-        In this you'd want to use B^. ..........
-    - But now here's something interesting I learned tonight (2026-12-11): apparently you can essentially toggle an audio region
-      into following *"BeatTime"*, by feeding set_position() the 'musical/beat-time location' instead of samples. -You just convert it
-      first.  (-Look for the distinct, musical-notes icon that appears on a region like this.) (UPDATE: As of 12-12, Robin added
-      "set_position_time_domain" & "time_domain" to the exposed bindings. -Even easier to toggle now!) And then all of a sudden that
-      region will remain synced to the grid/tempo-map automatically!(!!!!) This is very cool and handy here indeed.  And this is now
-      where "Sync Positions" enter the 'conversation'... -Hopefully once Paul or Robin addresses a major sync positions bug I discovered
-      tonight (-don't work for a grid with multiple tempos), this script should be able to utilze them in potentially the following ways:
-      1. For any (split) region with a single (visible) TM, put a sync position (SP) at that exact place as well. ... -Wait, NO!....
-        -Put a sync position relative to the TM, and *as defined by the 'alignment stength' amount*!  So, for example, if a TM was -10ms
-        lagging-behind the nearest grid line and alignment strength was 0% for that region, you'd set the sync position +10ms in-front
-        of the TM. -If it was 75%, you'd set it +2.5ms in-front of the TM, and so on...
-      2. For any region with multiple transients, apply an SP at the first transient, or ask the user where to place?
-        ... -These first two could be their own main editing Option???
-      3. Incorporate an editing option (or part of an option) to lock/unlock the sync positions. 'Option N: Sync Position Management'
-      4. ?
-
-    - Actually, what about *FULL* restoration (of un-split regions)? Hmm... -Seems lame. -Let the user do that if they want to,
-      -copy full takes into another playlist beforehand... -Actually, this script could do that, maybe (-see #2). :)
-
-  2. Ask the user if they'd like to copy un-split (pref. globally-aligned) regions into another playlist before splitting?
-    - Could get messy fast... Although, you could name the playlist something 'Original Drums/Perc' or something, then just reuse
-      one of more regions are backed-up. -DIFFICULT TO IMPLEMENT! -NOT REALLY WORTH IT (-for me personally)?
+2. Ask the user if they'd like to copy un-split (pref. globally-aligned) regions into another playlist before splitting?
+  - Could get messy fast... Although, you could name the playlist something 'Original Drums/Perc' or something, then just reuse
+    it when more regions are backed-up. -DIFFICULT TO IMPLEMENT! -NOT REALLY WORTH IT (-for me personally)?
 
 
+In order to split into smaller regions (-i.e. ones with x1 TM (transient marker) and x1 SP (sync position)), we must:
 
-  In order to split into smaller regions (-i.e. ones with x1 TM (transient marker) and x1 SP (sync position)), we must:
-  
-  1. Ensure that the regions have been globally aligned (whether by this script, manually by the user, or simply because it was recorded
-      with proper latency compensation, etc.).
-    -If analysis shows this to likely have been skipped, just warn the user.
-  2. Know what protect_before_tm_ms is.
-  3. Know what the alignment_strength is??? Hmm...
-  .....
-    -Yes, I think we should prioritize *shrinking the time* (# of samples) from the beginning or end of a crossfade to the TM.
-    -So if align_strength is 100(%), for example, then the SP and TM should overlap/correspond perfectly, and all you have is crossfade_ms + protect_before_tm_ms.
-    -And all of that can (and should?) automatically be adjusted as you tweak the alignment_strength (as well as crossfade_ms & protect_before_tm_ms),
-      and re-run granular alignment. ....(Thinking about this definitely changes my assesment of how to order (and combine) editing steps/options.)
-
+1. Ensure that the regions have been globally aligned (whether by this script, manually by the user, or simply because it was recorded
+    with proper latency compensation, etc.).
+  -If analysis shows this to likely have been skipped, just warn the user.
+2. Know what protect_before_tm_ms is.
+3. Know what the alignment_strength is??? Hmm...
+.....
+  -Yes, I think we should prioritize *shrinking the time* (# of samples) from the beginning or end of a crossfade to the TM.
+  -So if misalignment is 0%, for example, then the SP and TM should overlap/correspond perfectly, and all you have is crossfade_ms + protect_before_tm_ms.
+  -And all of that can (and should?) automatically be adjusted as you tweak the alignment_strength (as well as crossfade_ms & protect_before_tm_ms),
+    and re-run granular alignment. ....(Thinking about this definitely changes my assesment of how to order (and combine) editing steps/options.)
 
 
-  ---------- And here are some explicit 'layouts' for how all this might work... ----------
+---------- And here are some explicit 'layouts' for how all this might work... ----------
 
-  Note that in both of these scenarios, setting align_strength to a *negative* value still maintains the following elements, and in these orders.
-  -The orders here depend simply on whether a transient was *lagging* or *ahead* before splitting.
-  However, I suppose if I allowed *greater than +100%* for align_strength (which is an interesting/appealing idea...),
-  these would flip from one to the other(!).  In which case, a single logical operation upon regions would need to be able to satify/create both:
+Note that in both of these scenarios, setting align_strength to a *negative* value still maintains the following elements, and in these orders.
+-The orders here depend simply on whether a transient was *lagging* or *ahead* before splitting.
+However, I suppose if I allowed *greater than +100%* for align_strength (which is an interesting/appealing idea...),
+these would flip from one to the other(!).  In which case, a single logical operation upon regions would need to be able to satify/create both:
 
-  Going backwards, and for a transient that was *lagging*, we have:
-  1. The actual transient audio (and TM).
-  2. A: The portion of the waveform between the TM and SP, if any, or...
-     B: The portion of the waveform before the TM that's explicitly "protected" by protect_before_tm_ms,
-        which would *include* the location of the SP if the distance between TM and SP < protect_before_tm_ms.
-  3. Any additional portion of audio needed (if any; of the latter region) to reach the end of the previous region.
-  4. Crossfade/overlap portion... --> Only HERE/now do we know where to split!
+Going backwards, and for a transient that was *lagging*, we have:
+1. The actual transient audio (and TM).
+2. A: The portion of the waveform between the TM and SP, if any, or...
+   B: The portion of the waveform before the TM that's explicitly "protected" by protect_before_tm_ms,
+      which would *include* the location of the SP if the distance between TM and SP < protect_before_tm_ms.
+3. Any additional portion of audio needed (if any; of the latter region) to reach the end of the previous region.
+4. Crossfade/overlap portion... --> Only HERE/now do we know where to split!
 
-    --And so What does the above depend on?.. -> ACTUAL Alignment! -Alignment (and align_strength) *will* determine how long we
-    need to lengthen latter regions (-to 'safely' fill gaps between regions), and therefore where to split them, etc.!
+-And so What does the above depend on?.. -> ACTUAL Alignment! -Alignment (and align_strength) *will* determine how long we
+ need to lengthen latter regions (-to 'safely' fill gaps between regions), and therefore where to split them, etc.!
 
-  -Now, should the SP be allowed to exist within the crossfade portion?  With further, manual editing, it
-  feels a bit 'unsafe' to let it into that portion. -Because once the SP is accidentally out of view (due
-  to region trimming), it seems to stop working, and even seems buggy upon the region actually (-from testing).
-  Therefore, it's best to keep it right at the boundary (end) of a crossfade?
+-Now, should the SP be allowed to exist within the crossfade portion?  With further, manual editing, it
+feels a bit 'unsafe' to let it into that portion. -Because once the SP is accidentally out of view (due
+to region trimming), it seems to stop working, and even seems buggy upon the region actually (-from testing).
+Therefore, it's best to keep it right at the boundary (end) of a crossfade?
 
-  Going backwards, and for a transient that was *early*, we have:
-  1. The SP.
-  2. The portion of the waveform between the SP and TM, if any.
-  3. The actual transient audio (and TM). (-Again, this and the above might all occupy a single sample if align_strength = 100%.)
-  4. The portion of the waveform before the TM that's explicitly "protected" by protect_before_tm_ms.
-  5. Any additional portion of audio needed (if any; of the latter region) to reach the end of the previous region.
-  6. Crossfade/overlap portion... --> Only HERE/now do we know where to split!
+Going backwards, and for a transient that was *early*, we have:
+1. The SP.
+2. The portion of the waveform between the SP and TM, if any.
+3. The actual transient audio (and TM). (-Again, this and the above might all occupy a single sample if misalignment = 0%.)
+4. The portion of the waveform before the TM that's explicitly "protected" by protect_before_tm_ms.
+5. Any additional portion of audio needed (if any; of the latter region) to reach the end of the previous region.
+6. Crossfade/overlap portion... --> Only HERE/now do we know where to split!
 
-  ...
-  So, new, potential workflow:
-  0. Analyze (-out of curiosity).
-  1. Add TMs.
-  2. Manually position them. -Important! (-Fun! (-Maybe?)) :P :)
-  3. Align more 'globally'.
-  4. Split, Align & Crossfade.
-  5. More manual editing, such as manually tightening-up certain down-beats (via repositioning regions), grouping certain drum fills,
-     reverting to original fills, changing region lengths and fade lengths, etc.(?).
-  6. Use 'reset sync positions' to JUST move SPs back to places that correspond perfectly with current grid lines. -Not entirely required?
-  7. Use 'Adjust Alignment' to further improve/change overall alignment. -Could REQUIRE that the SPs are all aligned first?
-                                                                         -> 'Some of your regions' SPs are misaligned / have moved since the last alignment operation!
-                                                                             This often implies manual editing has taken place. Would you like to:'
-                                                                            1: Treat these NEW region positions as the current align_strength positions, and then align ALL regions accordingly.
-                                                                            2: Do NOT move ANY regions that have been manually repositioned (-ONLY reset their SPs???); align all other regions accordingly.
-                                                                            3: Reset and reposition ALL regions based on their original positions. (-Disregards ALL manual alignment editing prior!)
-                                                                            -Another popup displays align_stength? -Or this one for convenience? ... -Probably this one.
-  8. Finish off with more manual editing, etc..
-  9. Remove TMs and SPs ONLY if you're 1000% satisfied, -but this is totally unecessary (-and I wouldn't recommend it.)
-  10. Combine regions? / 'Freeze'? / Bounce/SimP/Export to new audio entirely? -Up to whomever.
-
-
-  ---------- Potential 'Split & Align' Options ----------
-
-  Alignment strength (-150 to 250%):
-
-    align_strength = 90
-
-  Fade/crossfade options:
-
-    crossfade_ms = 3
-    fade_shape_diff_audio = "FadeConstantPower"
-    fade_shape_same_audio = "FadeLinear" -Just give the user immediate, easy-access control over this, -why not?
-
-  Region transparency and layering options:
-
-    Option 1: Make all transparent, fade both overlaps, and alternate layering
-    Option 2: Make all transparent, and fade both overlaps
-    Option 3: Make all opaque, and use fade-ins only
-
-  It is recommended to alternate layering for visual convenience
-  if you ever intend on viewing the regions in a "Stacked" view.
+...
+So, new, potential workflow:
+0. Analyze (-out of curiosity).
+1. Add TMs.
+2. Manually position them. -Important! (-Fun! (-Maybe?))
+3. Align more 'globally'.
+4. Split, Align & Crossfade.
+5. More manual editing, such as manually tightening-up certain down-beats (via repositioning regions), grouping certain drum fills,
+    reverting to original fills, changing region lengths and fade lengths, etc.(?).
+6. Use 'reset sync positions' to JUST move SPs back to places that correspond perfectly with current grid lines. -Not entirely required?
+7. Use 'Adjust Alignment' to further improve/change overall alignment. -Could REQUIRE that the SPs are all aligned first?
+                                                                        -> 'Some of your regions' SPs are misaligned / have moved since the last alignment operation!
+                                                                            This often implies manual editing has taken place. Would you like to:'
+                                                                          1: Treat these NEW region positions as the current align_strength positions, and then align ALL regions accordingly.
+                                                                          2: Do NOT move ANY regions that have been manually repositioned (-ONLY reset their SPs???); align all other regions accordingly.
+                                                                          3: Reset and reposition ALL regions based on their original positions. (-Disregards ALL manual alignment editing prior!)
+                                                                          -Another popup displays align_stength? -Or this one for convenience? ... -Probably this one.
+8. Finish off with more manual editing, etc..
+9. Remove TMs and SPs ONLY if you're 1000% satisfied, -but this is totally unecessary (-and I wouldn't recommend it.)
+10. Combine regions? / 'Freeze'? / Bounce/SimP/Export to new audio entirely? -Up to whomever.
 
 
-  -----> If regions selected have *already* been split, then just offer RE-alignment (if necessary), and re-doing of fading and region-end trimming.(?)
+---------- Potential 'Split & Align' Options ----------
+
+Alignment strength (-150 to 250%):
+
+  align_strength = 90
+
+Fade/crossfade options:
+
+  crossfade_ms = 3
+  fade_shape_diff_audio = "FadeConstantPower"
+  fade_shape_same_audio = "FadeLinear" -Just give the user immediate, easy-access control over this, -why not?
+
+Region transparency and layering options:
+
+  Option 1: Make all transparent, fade both overlaps, and alternate layering
+  Option 2: Make all transparent, and fade both overlaps
+  Option 3: Make all opaque, and use fade-ins only
+
+It is recommended to alternate layering for visual convenience
+if you ever intend on viewing the regions in a "Stacked" view.
+
+
+-----> If regions selected have *already* been split, then just offer RE-alignment (if necessary), and re-doing of fading and region-end trimming.(?)
 
 
 ---------- Thoughts on Grouping/Grouped Regions ----------
 
-  Now, what about grouping/grouped regions? -What if I wish to preserve the *relative* position between two+ regions (having carefully
-  aligned their waveforms, say)?
+Now, what about grouping/grouped regions? -What if I wish to preserve the *relative* position between two+ regions (having carefully
+aligned their waveforms, say)?
 
-  It seems like this script should then:
-    1. Recognize grouped regions.
-    2. Use one of the following for further alignment operations (-give user a choice):
-       A: Initial TM of the group.
-       B: Global consideration (i.e. align based on all TMs).
-       C. Final TM of the group.
-
-
-  But.......
-  This is all getting WILDLY COMPLEX, JESUS! -_____- >:(
-
-  I guess I just don't want our script to attempt to move all individual regions of a group!
+It seems like this script should then:
+  1. Recognize grouped regions.
+  2. Use one of the following for further alignment operations (-give user a choice):
+      A: Initial TM of the group.
+      B: Global consideration (i.e. align based on all TMs).
+      C. Final TM of the group.
 
 
-  ---------- Thoughts on external TSV info gathering and use ----------
+But.......
+This is all getting WILDLY COMPLEX, JESUS! -_____- >:(
 
-  Now, if I'm going to utilize external TSV files, I want them to be AS SIMPLE AS POSSIBLE.
-  -Unlike with AudioClipboard, this shouldn't be too difficult to do...
-
-  However, when to manifest initially? -Global alignment? -Or 'Split, Align, & Crossfade'?
-  Hmm...
-
-  I think during ANY alignment operation:
-
-  Possible TSV fields info:
-
-  1. region_name                    -Informative only (-easier to see what's-what in the TSV); regions 'should' be organized by this, though.(!)
-  2. region_id                      -The primary way to match a region (on the timeline to a region in this TSV).
-  3. is_parent                      -true or false; just means that it contains *MULTIPLE* transient markers (TMs), no matter how few.
-  4. original_parent_region_name    -"Irrelevant" if is_parent = true; informative only; might be used in some later Lua dialog/popup?
-  5. original_parent_region_id      -"Irrelevant" if is_parent = true; mostly for TSV organizational purposes,
-                                     but also should be used to *double-check split-region matches*.
-  6. has_sp                         -true or false.
-  7. has_tm                         -true or false.
-  8. number_of_tm                   -1 for split regions, but likely many if is_parent = true.
-  9. tm_to_sp_samp_dist_no_align    -The original sample distance from the TM to the SP (at align_stregth = 0); IMPORTANT: note, now,
-                                     that if one only adjusts (e.g.) ramps in the tempo map, this distance reference (as opposed to
-                                     keeping track of *absolute sample positions*) *should remain the exact same* (i.e. from the original operation/logging to a new operation)!
-  10. tm_to_sp_samp_dist_current     -Purely informative? The current (i.e. last 'registered' (here)) sample distance from the TM to the SP (based on align_strength last used).
-                                    -Is this even needed? -This script could just calculate this based on align_strength (logged) and tm_to_sp_samp_dist_no_align.
-  11. align_strength                 -The last 'registered' (here) align_strength setting, perhaps in original percentage value? Hmm...
-
-     -And then maybe not include? -Or include to be informative only?:
-  7. trans_samp_location_orginal    -Original, absolute sample location of the single, relevant transient marker.
-  8. trans_samp_location_current    -The current (i.e. last 'registered' (here)), absolute sample location of the single, relevant transient marker.
-
-  ... But....
-  What happens if the tempo map (e.g. via grid mode) is tweaked from the time of logging data to the TSV, and attempting to re-perform/adjust alignment?
-  Easiest solution would be(?): *Analyze first* (during 'Split, Align, & Crossfade'), then report the current alignment *average*, explicitly noting that
-  the percentage may be a non-whole number due to manual adjustment/aligning of regions that has occurred since the last alignment operation.
-
-  But then what? -Offer the user what? -Re-align all? -Re-align only those where original = current?
-  Again, a discrepency might exist because of a *tempo map* adjustment*, not necessarily a manual, *region-drag* operation. Hmm...
-  -Could offer:
-
-  Option 1: Re-adjust/Re-align ALL selected regions
-  Option 2: Only re-adjust/re-align regions that were not manually edited earlier
+I guess I just don't want our script to attempt to move all individual regions of a group!
 
 
+---------- Thoughts on external TSV info gathering and use ----------
+
+Now, if I'm going to utilize external TSV files, I want them to be AS SIMPLE AS POSSIBLE.
+-Unlike with AudioClipboard, this shouldn't be too difficult to do...
+
+However, when to manifest initially? -Global alignment? -Or 'Split, Align, & Crossfade'?
+Hmm...
+
+I think during ANY alignment operation:
+
+Possible TSV fields info:
+
+1. region_name                    -Informative only (-easier to see what's-what in the TSV); regions 'should' be organized by this, though.(!)
+2. region_id                      -The primary way to match a region (on the timeline to a region in this TSV).
+3. is_parent                      -true or false; just means that it contains *MULTIPLE* transient markers (TMs), no matter how few.
+4. original_parent_region_name    -"Irrelevant" if is_parent = true; informative only; might be used in some later Lua dialog/popup?
+5. original_parent_region_id      -"Irrelevant" if is_parent = true; mostly for TSV organizational purposes,
+                                    but also should be used to *double-check split-region matches*.
+6. has_sp                         -true or false.
+7. has_tm                         -true or false.
+8. number_of_tm                   -1 for split regions, but likely many if is_parent = true.
+9. tm_to_sp_samp_dist_no_align    -The original sample distance from the TM to the SP (at align_stregth = 0); IMPORTANT: note, now,
+                                    that if one only adjusts (e.g.) ramps in the tempo map, this distance reference (as opposed to
+                                    keeping track of *absolute sample positions*) *should remain the exact same* (i.e. from the original operation/logging to a new operation)!
+10. tm_to_sp_samp_dist_current     -Purely informative? The current (i.e. last 'registered' (here)) sample distance from the TM to the SP (based on align_strength last used).
+                                  -Is this even needed? -This script could just calculate this based on align_strength (logged) and tm_to_sp_samp_dist_no_align.
+11. align_strength                 -The last 'registered' (here) align_strength setting, perhaps in original percentage value? Hmm...
+
+    -And then maybe not include? -Or include to be informative only?:
+7. trans_samp_location_orginal    -Original, absolute sample location of the single, relevant transient marker.
+8. trans_samp_location_current    -The current (i.e. last 'registered' (here)), absolute sample location of the single, relevant transient marker.
+
+... But....
+What happens if the tempo map (e.g. via grid mode) is tweaked from the time of logging data to the TSV, and attempting to re-perform/adjust alignment?
+Easiest solution would be(?): *Analyze first* (during 'Split, Align, & Crossfade'), then report the current alignment *average*, explicitly noting that
+the percentage may be a non-whole number due to manual adjustment/aligning of regions that has occurred since the last alignment operation.
+
+But then what? -Offer the user what? -Re-align all? -Re-align only those where original = current?
+Again, a discrepency might exist because of a *tempo map* adjustment*, not necessarily a manual, *region-drag* operation. Hmm...
+-Could offer:
+
+Option 1: Re-adjust/Re-align ALL selected regions
+Option 2: Only re-adjust/re-align regions that were not manually edited earlier
 
 
-  "
-  
-  
-  
-  "
+In order to get to this popup, ALL selected regions must have a sync position set (e.g. sync_marked() = true):
+"
+All (or most) of the selected regions were previously split or processed!   -Could've been manually split also. -So don't just check for the cache?
+                                                                            -But again, what about regions with x1 SP but multiple TMs???
+                                                                            -Should offer alignment options for those in the next popup? Hmm...
+What operation(s) would you like to achieve?
 
-  In order to get to this popup, ALL selected regions must have a sync position set (e.g. sync_marked() = true):
-  "
-  All (or most) of the selected regions were previously split or processed!   -Could've been manually split also. -So don't just check for the cache?
-                                                                              -But again, what about regions with x1 SP but multiple TMs???
-                                                                              -Should offer alignment options for those in the next popup? Hmm...
-  What operation(s) would you like to achieve?
+Option 1: Re-align regions and readjust overlaps/crossfades.    -'Good in general'? :)
+Option 2: Re-align regions ONLY.                  -Good if you've made subtle tweaks to (e.g.) tempo-map ramps and have a lot of custom region lengths/fades.
+Option 3: Readjust overlaps/crossfades ONLY.      -Good if you've positioned transients exactly where you want them.
 
-  Option 1: Re-align regions and readjust overlaps/crossfades.    -'Good in general'? :)
-  Option 2: Re-align regions ONLY.                  -Good if you've made subtle tweaks to (e.g.) tempo-map ramps and have a lot of custom region lengths/fades.
-  Option 3: Readjust overlaps/crossfades ONLY.      -Good if you've positioned transients exactly where you want them.
+Note that this step will NOT now split-up any regions with multiple transient markers.
+If you wish to split those up, please select JUST those regions and run this option again.
 
-  Note that this step will NOT now split-up any regions with multiple transient markers.
-  If you wish to split those up, please select JUST those regions and run this option again.
+Alignment for regions with multiple...
 
-  Alignment for regions with multiple
-
-  "
+"
 
 
+---------- Potential Align Region(s) scenarios: ----------
+
+Important/basic observations:
+1. For consistency, ALL region-alignment operations should involve a SP!
 
 
-  ---------- Potential Align Region(s) scenarios: ----------
+INITIAL REQUIREMENTS:
+1. ALL regions must have TM >= 1.
+2. ALL regions with TM = 1 must have SP = 1.
 
-    Important/basic observations:
-    1. For consistency, ALL region-alignment operations should involve a SP!
-
-
-    INITIAL REQUIREMENTS:
-    1. ALL regions must have TM >= 1.
-    2. ALL regions with TM = 1 must have SP = 1.
-
-    1. No regions where TMs = 1.  -'Global alignment' desired!
-                                  -> Because none of these regions have been split, 'global alignment' will occur; please select SP placement...
-                                  -> Add an SP to it/each.
-                                  -> Present alignment results.
-    2. All regions have TM = 1 and SP = 1.  -Previous split operation occurred, most likely.
-                                            -> Add *any missing*(?) SPs based on align_strength used. (-Again, what about later crossfade length???)
-                                            -> 'Snap' to grid accordingly.
-                                            -> ...
-    3. Some regions have 
-    3. Mixed case. Offer the user(?):
-       Option 1: Align each region to the grid seperately based on its own requirements.
-       Option 2: Align all selected regions 'globally', i.e. by the same, determined amount.
-       -For regions where TMs > 1, please select a placement for the SP:
-        A: Initial Transient.
-        B: Middle Transient. -> Defaults to earlier TM if no middle?
-        C: Final Transient.
+1. No regions where TMs = 1.  -'Global alignment' desired!
+                              -> Because none of these regions have been split, 'global alignment' will occur; please select SP placement...
+                              -> Add an SP to it/each.
+                              -> Present alignment results.
+2. All regions have TM = 1 and SP = 1.  -Previous split operation occurred, most likely.
+                                        -> Add *any missing*(?) SPs based on align_strength used. (-Again, what about later crossfade length???)
+                                        -> 'Snap' to grid accordingly.
+                                        -> ...
+3. Some regions have 
+3. Mixed case. Offer the user(?):
+    Option 1: Align each region to the grid seperately based on its own requirements.
+    Option 2: Align all selected regions 'globally', i.e. by the same, determined amount.
+    -For regions where TMs > 1, please select a placement for the SP:
+    A: Initial Transient.
+    B: Middle Transient. -> Defaults to earlier TM if no middle?
+    C: Final Transient.
 
 
 Current 'off' percentages for a lagging TM:
@@ -3659,4 +3603,6 @@ So, this then:
  whether early or late (i.e. ahead or lagging). -And for analysis information presented, using something like
  '-10.2 ms lagging' or '+5.9ms ahead' is totally fine and understandable (imo).
 
-  -----------------------------------------------------]]
+-------------------------------------------------------------------------------------------------------
+-------------------------------------------------------------------------------------------------------
+---------------------------------------------------------------------------------------------------]]--
