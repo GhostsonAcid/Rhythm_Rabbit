@@ -1227,61 +1227,63 @@ function factory () return function ()
     -- However, for simplicity and lack of needing to submit a PR for TransientDetector bindings (etc.),
     -- this basic logic will do (as inspired by Robin's "_region_transients.lua" snippet):
 
+    -- We must first check for *existing transient MARKERS*:
+    local trans_exist = false
+
+    for region in sel_regions:iter () do
+      if region:has_transients() then
+        trans_exist = true -- Only need one, but won't break loop now, for locked_regions_table, etc...
+      end
+    end
+
     local erasure_choice = "irrelevant" -- Soon mutated to something other than "irrelevant" *if* at least one transient marker is seen.
     local ignore_thresh_ms_before = ignore_thresh_ms
 
     -- Step #1 is to deal with ALL current, *user-defined* transient markers, otherwise region:transients()
     -- will return *those* locations as well, and we'll end-up creating duplicate markers at those locations...
 
-    -- We must first check for *existing transient MARKERS*:
-    for region in sel_regions:iter () do
+    if trans_exist then -- Boolean; returns true if so...
 
-      if region:has_transients() then -- Boolean; returns true if so...
+      local erasure_dialog = LuaDialog.Dialog(
+        "Existing transient(s) detected!",
+        {
+        { type = "heading", title = "One or more transient markers already exist on the selected region(s)!"},
+        { type = "label", title = "Would you like to erase them and generate new ones entirely, or keep them?"},
+        { type = "dropdown",
+          key = "erasure_options",
+          title = "Options",
+          values = {
+          ["Option 1 - Preserve existing markers but add new ones where detected"] = "add_to",
+          ["Option 2 - Don't add ANY new markers to regions with existing markers"] = "preserve",
+          ["Option 3 - Erase all existing transient markers and generate new ones"] = "erase"
+          }
+        },
+        { type = "label", title = ""}, -- Spacer. -----------------------
+        { type = "label", title = "Also, please choose a ms amount to prevent too-close transients from being added:"},
+        { type = "number", key = "ignore_thresh_ms", title = "Threshold in ms",  min = 0, max = 5000, step = 1, digits = 0, default = ignore_thresh_ms }
+        }
+      )
 
-        local erasure_dialog = LuaDialog.Dialog(
-          "Existing transient(s) detected!",
-          {
-          { type = "heading", title = "One or more transient markers already exist on the selected region(s)!"},
-          { type = "label", title = "Would you like to erase them and generate new ones entirely, or keep them?"},
-          { type = "dropdown",
-            key = "erasure_options",
-            title = "Options",
-            values = {
-            ["Option 1 - Preserve existing markers but add new ones where detected"] = "add_to",
-            ["Option 2 - Don't add ANY new markers to regions with existing markers"] = "preserve",
-            ["Option 3 - Erase all existing transient markers and generate new ones"] = "erase"
-            }
-          },
-          { type = "label", title = ""}, -- Spacer. -----------------------
-          { type = "label", title = "Also, please choose a ms amount to prevent too-close transients from being added:"},
+      local erasure_result = erasure_dialog:run()
+      if not erasure_result then return end
+    
+      erasure_choice = tostring(erasure_result["erasure_options"]) -- Establish the erasure option chosen.
+      ignore_thresh_ms = erasure_result["ignore_thresh_ms"] -- Set the chosen ms value.
+
+    else -- User needs to just select the 'proximity threshold' (or whatever the hell I should call it).
+
+      local thresh_dialog = LuaDialog.Dialog(
+        "Threshold Option",
+        {
+          { type = "label", title = "Please choose a ms amount to prevent too-close transients from being added:"},
           { type = "number", key = "ignore_thresh_ms", title = "Threshold in ms",  min = 0, max = 5000, step = 1, digits = 0, default = ignore_thresh_ms }
-          }
-        )
+        }
+      )
 
-        local erasure_result = erasure_dialog:run()
-        if not erasure_result then return end
-      
-        erasure_choice = tostring(erasure_result["erasure_options"]) -- Establish the erasure option chosen.
-        ignore_thresh_ms = erasure_result["ignore_thresh_ms"] -- Set the chosen ms value.
+      local thresh_dialog_result = thresh_dialog:run()
+      if not thresh_dialog_result then return end
 
-        break -- Breaks out of this loop; no need to repeat this dialog if one selected region is seen with transient markers.
-
-      else -- User need to just select the 'proximity threshold' (or whatever the hell I should call it).
-
-        local thresh_dialog = LuaDialog.Dialog(
-          "Threshold Option",
-          {
-            { type = "label", title = "Please choose a ms amount to prevent too-close transients from being added:"},
-            { type = "number", key = "ignore_thresh_ms", title = "Threshold in ms",  min = 0, max = 5000, step = 1, digits = 0, default = ignore_thresh_ms }
-          }
-        )
-
-        local thresh_dialog_result = thresh_dialog:run()
-        if not thresh_dialog_result then return end
-
-        ignore_thresh_ms = thresh_dialog_result["ignore_thresh_ms"]
-
-      end
+      ignore_thresh_ms = thresh_dialog_result["ignore_thresh_ms"]
 
     end
 
@@ -2100,7 +2102,6 @@ function factory () return function ()
       return
     end
 
-    -- Unlock locked regions, if necessary:
     if some_region_locked then
       for region in sel_regions:iter() do
         region:set_locked(false)
