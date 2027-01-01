@@ -1227,17 +1227,52 @@ function factory () return function ()
     -- However, for simplicity and lack of needing to submit a PR for TransientDetector bindings (etc.),
     -- this basic logic will do (as inspired by Robin's "_region_transients.lua" snippet):
 
-    -- We must first check for *existing transient MARKERS*:
+    -- We must first check for *existing TMs*, as well as a selection across *multiple* tracks, which I will warn about, for now:
     local trans_exist = false
-
-    for region in sel_regions:iter () do
-      if region:has_transients() then
-        trans_exist = true -- Only need one, but won't break loop now, for locked_regions_table, etc...
+    local multiple_tracks = false
+    local first_track_id = nil
+    
+    for region in sel_regions:iter() do
+      local playlist = region:playlist()
+    
+      if playlist and not playlist:isnil() then
+        local track_id = tostring(playlist:get_orig_track_id())
+    
+        if first_track_id == nil then
+          first_track_id = track_id
+        elseif track_id ~= first_track_id then
+          multiple_tracks = true
+        end
       end
+    
+      if region:has_transients() then
+        trans_exist = true
+      end
+    end    
+
+    if multiple_tracks then ---------------------------------------------------------------------------------------------------
+
+      local multiple_tracks_dialog = LuaDialog.Dialog(
+        "Regions across multiple tracks!",
+        {
+        { type = "heading", title = "You have selected regions across multiple tracks."},
+        { type = "label", title = "This is fine, as long as a automatic group selection"},
+        { type = "label", title = "is not responsible for this selection, which can"},
+        { type = "label", title = "often lead to unexpected results."},
+        { type = "label", title = ""},
+        { type = "label", title = "For now, it is recommended to Mark Transients upon"},
+        { type = "label", title = "regions from a single track at a time, and then use the"},
+        { type = "label", title = "'Share Transient Markers' feature later, if desired."},
+        }
+      )
+
+      local multiple_tracks_result = multiple_tracks_dialog:run()
+      if not multiple_tracks_result then return end
+
     end
 
     local erasure_choice = "irrelevant" -- Soon mutated to something other than "irrelevant" *if* at least one transient marker is seen.
-    local ignore_thresh_ms_before = ignore_thresh_ms
+    local ignore_thresh_ms_before = ignore_thresh_ms -- To compare later to see if new conversion logic is required.
 
     -- Step #1 is to deal with ALL current, *user-defined* transient markers, otherwise region:transients()
     -- will return *those* locations as well, and we'll end-up creating duplicate markers at those locations...
@@ -3162,27 +3197,92 @@ function factory () return function ()
 
     if trans_exist then
 
-      local clear_all_dialog = LuaDialog.Dialog("Delete all existing transient markers?", {
-        { type = "heading", title = "⚠ WARNING:"},
-        { type = "label", title = "You are about to clear (i.e. erase) ALL transient" }, -- Spacer
-        { type = "label", title = "markers present on the selected region(s)." },
-        { type = "label", title = "" }, -- Spacer
-        { type = "label", title = "Hit \"Cancel\" to return to the main window, or \"Okay\" to erase them." },
-        { type = "label", title = " " } -- Spacer
+      local man_tm_dialog = LuaDialog.Dialog(
+        "Existing transient(s) detected!",
+        {
+        { type = "heading", title = "What operation would you like to achieve?"},
+        { type = "dropdown",
+          key = "man_tm_options",
+          title = "Options",
+          values = {
+          ["1: Share transient markers"] = "share_tm",
+          ["2: Erase all transient markers"] = "erase_tm"
+          }
+        }
         }
       )
 
-      local confirm_result = clear_all_dialog:run()
+      local man_tm_result = man_tm_dialog:run()
+      if not man_tm_result then return end
 
-      if confirm_result then
-      
+      local man_tm_choice = man_tm_result["man_tm_options"]
+
+      if man_tm_choice == "share_tm" then
+
+        -- TO-DO: WRAP IN REVERSIBLE COMMAND! -----------------------
+
+        local all_user_transients = {} -- These will be positions in *absolute sample positions*.
+
+        -- Now, simply go over the selected regions and gather ALL user transients (TMs) into one table:
         for region in sel_regions:iter() do
-          region:clear_transients()
+
+          if region:has_transients() then
+    
+            local user_transients, ardour_transients = differentiate_transients(region)
+
+            for _, transient in ipairs(user_transients) do
+              table.insert(all_user_transients, transient)
+            end
+
+          end
+
         end
 
-      else
+        -------------- I'd prefer not running differentiate_transients twice here, so maybe get rid of "if region:has_transients() then"
+        -- (above) and save user_transients for each region somehow? ---------------------- Seems crash-free though, so maybe it's okay...
 
-        goto show_main_dialog -- Return to the main/initial window if the user hits Cancel.
+        -- And now a second loop to re-check for and apply any non-shared TMs:
+        for region in sel_regions:iter() do
+
+          local user_transients, ardour_transients = differentiate_transients(region)
+
+          for _, proposed_transient in ipairs(all_user_transients) do
+
+            if not user_transients[proposed_transient] then
+
+              region:add_transient(proposed_transient)
+
+            end
+
+          end
+
+        end
+
+      elseif man_tm_choice == "erase_tm" then
+
+        -- TO-DO: WRAP IN REVERSIBLE COMMAND! -----------------------
+
+        local clear_all_dialog = LuaDialog.Dialog("Delete all existing transient markers?", {
+          { type = "heading", title = "⚠ WARNING:"},
+          { type = "label", title = "You are about to clear (i.e. erase) ALL transient" }, -- Spacer
+          { type = "label", title = "markers present on the selected region(s)." },
+          { type = "label", title = "" }, -- Spacer
+          { type = "label", title = "Hit \"Cancel\" to return to the main window, or \"Okay\" to erase them." },
+          { type = "label", title = " " } -- Spacer
+          }
+        )
+
+        local confirm_result = clear_all_dialog:run()
+
+        if confirm_result then
+        
+          for region in sel_regions:iter() do
+            region:clear_transients() -- Erase all transient markers.
+          end
+
+        else
+          goto show_main_dialog -- Return to the main/initial window if the user hits Cancel.
+        end
 
       end
       
@@ -3192,7 +3292,7 @@ function factory () return function ()
         "No existing transient markers!",
         string.format(
           "There are currently no (visible) transient markers\n" ..
-          "on the selected region(s), and therefore none to clear.\n\n" ..
+          "on the selected region(s), and therefore none to process.\n\n" ..
           "Press \"Close\" to return to the main window."
         ),
         LuaDialog.MessageType.Info,
