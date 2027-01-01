@@ -3431,9 +3431,6 @@ function factory () return function ()
 
     elseif man_tm_choice == "erase_all_tm" then
 
-      local operation_name = "Erase All Transient Markers"
-      local region_snapshots, _ = launch_rev_cmd(operation_name, sel_regions)
-
       local clear_all_dialog = LuaDialog.Dialog("Delete all existing transient markers?", {
         { type = "heading", title = "⚠ WARNING:"},
         { type = "label", title = "You are about to clear (i.e. erase) ALL transient" },
@@ -3446,8 +3443,12 @@ function factory () return function ()
       )
 
       local confirm_result = clear_all_dialog:run()
+      local region_snapshots
 
       if confirm_result then
+
+        local operation_name = "Erase All Transient Markers"
+        region_snapshots, _ = launch_rev_cmd(operation_name, sel_regions)
       
          -- Erase all transient markers:
         for region in sel_regions:iter() do
@@ -3455,10 +3456,7 @@ function factory () return function ()
         end
 
       else
-
-        Session:abort_reversible_command() -- First, abort the reversible command...
         goto show_man_tm_dialog
-
       end
 
       -- Finalize the reversible command:
