@@ -35,8 +35,12 @@ function factory () return function ()
   local near_perf_match_thresh_ms = 0.23 -- A value in ms(!); 0.23ms rounds to 10 samples @ 44100 SR, and 11 samples @ 48000; -too little? -too much? Hmm...
 
   -- Mark Transients related:
-  -- Establish a length of time where if a detected trans. marker is this close to an existing one, we won't create one there.  
-  local ignore_thresh_ms = 50 -- Value in ms. -50ms too low? Hmm...
+  -- Establish a length of time where if a detected trans. marker is this close to an existing one, we won't create one there...
+  -- Also used as the deafult in "duplicate" TM removal:
+  local ignore_thresh_ms = 70 -- Value in ms. -50ms too low? Hmm...
+
+  -- Related to ignore_thresh_ms but specific to "duplicate" TM removal, which imo should be lesser(???): ----------------------
+  --local remove_thresh_ms = 20
 
   -- Split into Regions related:
   -- The default amount of time to preserve *before* each TM during spliting and 'crossfade' operations:
@@ -759,14 +763,14 @@ function factory () return function ()
     return region_snapshots, playlist_snapshots
   end
 
-  local function commit_rev_cmd(playlist_snapshots)
+  local function commit_rev_cmd(snapshots)
 
     local add_undo = false
 
     -- Add the playlist changes to the reversible command:
-    for _, playlist_before in ipairs(playlist_snapshots) do
+    for _, snapshot in ipairs(snapshots) do
 
-      if not Session:add_stateful_diff_command(playlist_before):empty() then
+      if not Session:add_stateful_diff_command(snapshot):empty() then
         add_undo = true
       end
 
@@ -3287,7 +3291,8 @@ function factory () return function ()
         title = "Options",
         values = {
         ["1: Share Transient Markers"] = "share_tm",
-        ["2: Erase All Transient Markers"] = "erase_tm"
+        ["2: Remove Duplicate Transient Markers"] = "remove_dup_tm",
+        ["3: Erase All Transient Markers"] = "erase_all_tm"
         }
       }
       }
@@ -3335,7 +3340,96 @@ function factory () return function ()
       -- Finalize the reversible command:
       commit_rev_cmd(region_snapshots)
 
-    elseif man_tm_choice == "erase_tm" then
+    elseif man_tm_choice == "remove_dup_tm" then
+
+      local thresh_dialog = LuaDialog.Dialog(
+        "Remove Duplicate Transient Markers",
+        {
+          { type = "label", title = "Consider a TM a \"duplicate\" if it is this close to another:"},
+          { type = "number", key = "ignore_thresh_ms", title = "Threshold in ms",  min = 0, max = 5000, step = 1, digits = 0, default = 5 }, ------------ Using a different default here. -Like?
+          { type = "dropdown",
+            key = "removal_options",
+            title = "Removal Options",
+            values = {
+            ["1: Remove Later TM Duplicates"] = "remove_late",
+            ["2: Remove Earlier TM Duplicates"] = "remove_early"
+            }
+          }
+        }
+      )
+
+      local thresh_dialog_result = thresh_dialog:run()
+      if not thresh_dialog_result then return end
+
+      ignore_thresh_ms = thresh_dialog_result["ignore_thresh_ms"]
+      removal_option_choice = thresh_dialog_result["removal_options"]
+
+      ignore_thresh_samp = (ignore_thresh_ms / 1000) * sample_rate -- Recalculate the ignore_thresh_samp_round...
+      ignore_thresh_samp_round = round_samples(ignore_thresh_samp)
+
+      -- Launch the reversible command:
+      local operation_name = "Erase Duplicate Transient Markers"
+      local region_snapshots, _ = launch_rev_cmd(operation_name, sel_regions)
+
+      for region in sel_regions:iter() do
+
+        local user_transients, _ = differentiate_transients(region)
+        local transients_to_remove = {}
+
+        -- Keep the earlier marker(s); remove later duplicates:
+        if removal_option_choice == "remove_late" then
+
+          if #user_transients > 1 then
+
+            local last_kept_tm = user_transients[1]
+
+            for i = 2, #user_transients do
+
+              local current_tm = user_transients[i]
+
+              if current_tm - last_kept_tm <= ignore_thresh_samp_round then
+                transients_to_remove[#transients_to_remove + 1] = current_tm
+              else
+                last_kept_tm = current_tm
+              end
+
+            end
+
+          end
+
+        -- Keep the later marker(s); remove earlier duplicates:
+        elseif removal_option_choice == "remove_early" then
+
+          if #user_transients > 1 then
+
+            local last_kept_tm = user_transients[#user_transients]
+
+            for i = #user_transients - 1, 1, -1 do
+
+              local current_tm = user_transients[i]
+
+              if last_kept_tm - current_tm <= ignore_thresh_samp_round then
+                transients_to_remove[#transients_to_remove + 1] = current_tm
+              else
+                last_kept_tm = current_tm
+              end
+
+            end
+
+          end
+
+        end
+
+        -- Finally, remove the identified TMs:
+        for _, transient in ipairs(transients_to_remove) do
+          region:remove_transient(transient)
+        end
+
+      end
+
+      commit_rev_cmd(region_snapshots)
+
+    elseif man_tm_choice == "erase_all_tm" then
 
       local operation_name = "Erase All Transient Markers"
       local region_snapshots, _ = launch_rev_cmd(operation_name, sel_regions)
