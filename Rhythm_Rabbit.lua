@@ -139,6 +139,8 @@ function factory () return function ()
   local local_snapshot_name = Session:snap_name():gsub("%s", "_") -- :gsub("[%c%p%s]", "_") -Former. -Now just getting rid of spaces.
   local tsv_path = ARDOUR.LuaAPI.build_filename(Session:path(), "RhythmRabbit_IDs_(" .. local_snapshot_name .. ").tsv")
 
+  local sel_regions = Editor:get_selection().regions:regionlist()
+
   -- A function to split a given TSV line into a table of fields, preserving empty/trailing values: ----------------------------------
   -- Could put directly into get_tsv_entries if it's not going to be used anywhere else? Hmm... --------------------
   local function split_tsv_line(line)
@@ -715,11 +717,73 @@ function factory () return function ()
 
   end
 
+  -- This function needs to include (so far) region AND playlist tracking,
+  -- and whichever one is required for whatever operation will be used:
+  local function launch_rev_cmd(operation_name, regions)
+
+    Session:begin_reversible_command(operation_name)
+
+    local captured_regions = {}
+    local region_snapshots = {}
+
+    local captured_playlists = {}
+    local playlist_snapshots = {}
+
+    for region in regions:iter() do
+
+      if not captured_regions[region] then
+  
+        captured_regions[region] = true
+
+        region:to_stateful():clear_changes() -- Clear all previous change tracking.
+  
+        -- Capture the region's current state:
+        region_snapshots[#region_snapshots + 1] = region:to_statefuldestructible()
+  
+      end
+
+      local region_pl = region:playlist()
+      if not captured_playlists[region_pl] then
+
+        captured_playlists[region_pl] = true
+
+        region_pl:to_stateful():clear_changes()
+
+        -- Capture the playlist's current state:
+        playlist_snapshots[#playlist_snapshots + 1] = region_pl:to_statefuldestructible()
+
+      end
+
+    end
+
+    return region_snapshots, playlist_snapshots
+  end
+
+  local function commit_rev_cmd(playlist_snapshots)
+
+    local add_undo = false
+
+    -- Add the playlist changes to the reversible command:
+    for _, playlist_before in ipairs(playlist_snapshots) do
+
+      if not Session:add_stateful_diff_command(playlist_before):empty() then
+        add_undo = true
+      end
+
+    end
+
+    -- Commit if anything actually changed:
+    if add_undo then
+      Session:commit_reversible_command(nil)
+    else
+      Session:abort_reversible_command()
+    end
+
+  end
+
   -------------------------------------------------------------------------------------
   ------------------------- Establish Global Dialog Functions -------------------------
   -------------------------------------------------------------------------------------
-
-  local sel_regions = Editor:get_selection().regions:regionlist()
 
   local function manifest_no_selection_dialog()
 
@@ -3191,102 +3255,11 @@ function factory () return function ()
     for region in sel_regions:iter() do
       if region:has_transients() then
         trans_exist = true
-        break -- Break out of the loop.
+        break
       end
     end
 
-    if trans_exist then
-
-      local man_tm_dialog = LuaDialog.Dialog(
-        "Existing transient(s) detected!",
-        {
-        { type = "heading", title = "What operation would you like to achieve?"},
-        { type = "dropdown",
-          key = "man_tm_options",
-          title = "Options",
-          values = {
-          ["1: Share transient markers"] = "share_tm",
-          ["2: Erase all transient markers"] = "erase_tm"
-          }
-        }
-        }
-      )
-
-      local man_tm_result = man_tm_dialog:run()
-      if not man_tm_result then return end
-
-      local man_tm_choice = man_tm_result["man_tm_options"]
-
-      if man_tm_choice == "share_tm" then
-
-        -- TO-DO: WRAP IN REVERSIBLE COMMAND! -----------------------
-
-        local all_user_transients = {} -- These will be positions in *absolute sample positions*.
-
-        -- Now, simply go over the selected regions and gather ALL user transients (TMs) into one table:
-        for region in sel_regions:iter() do
-
-          if region:has_transients() then
-    
-            local user_transients, ardour_transients = differentiate_transients(region)
-
-            for _, transient in ipairs(user_transients) do
-              table.insert(all_user_transients, transient)
-            end
-
-          end
-
-        end
-
-        -------------- I'd prefer not running differentiate_transients twice here, so maybe get rid of "if region:has_transients() then"
-        -- (above) and save user_transients for each region somehow? ---------------------- Seems crash-free though, so maybe it's okay...
-
-        -- And now a second loop to re-check for and apply any non-shared TMs:
-        for region in sel_regions:iter() do
-
-          local user_transients, ardour_transients = differentiate_transients(region)
-
-          for _, proposed_transient in ipairs(all_user_transients) do
-
-            if not user_transients[proposed_transient] then
-
-              region:add_transient(proposed_transient)
-
-            end
-
-          end
-
-        end
-
-      elseif man_tm_choice == "erase_tm" then
-
-        -- TO-DO: WRAP IN REVERSIBLE COMMAND! -----------------------
-
-        local clear_all_dialog = LuaDialog.Dialog("Delete all existing transient markers?", {
-          { type = "heading", title = "⚠ WARNING:"},
-          { type = "label", title = "You are about to clear (i.e. erase) ALL transient" }, -- Spacer
-          { type = "label", title = "markers present on the selected region(s)." },
-          { type = "label", title = "" }, -- Spacer
-          { type = "label", title = "Hit \"Cancel\" to return to the main window, or \"Okay\" to erase them." },
-          { type = "label", title = " " } -- Spacer
-          }
-        )
-
-        local confirm_result = clear_all_dialog:run()
-
-        if confirm_result then
-        
-          for region in sel_regions:iter() do
-            region:clear_transients() -- Erase all transient markers.
-          end
-
-        else
-          goto show_main_dialog -- Return to the main/initial window if the user hits Cancel.
-        end
-
-      end
-      
-    else -- No transient markers were detected for the selected regions...
+    if not trans_exist then
 
       LuaDialog.Message(
         "No existing transient markers!",
@@ -3300,6 +3273,102 @@ function factory () return function ()
       ):run()
 
       goto show_main_dialog -- Return to the main/initial window.
+
+    end
+
+    ::show_man_tm_dialog::
+
+    local man_tm_dialog = LuaDialog.Dialog(
+      "Option 7: Manage Transient Markers",
+      {
+      { type = "heading", title = "What TM-related operation would you like to achieve?"},
+      { type = "dropdown",
+        key = "man_tm_options",
+        title = "Options",
+        values = {
+        ["1: Share Transient Markers"] = "share_tm",
+        ["2: Erase All Transient Markers"] = "erase_tm"
+        }
+      }
+      }
+    )
+
+    local man_tm_result = man_tm_dialog:run()
+    if not man_tm_result then return end
+
+    local man_tm_choice = man_tm_result["man_tm_options"]
+
+    if man_tm_choice == "share_tm" then
+
+      local operation_name = "Share Transient Markers"
+      local region_snapshots, _ = launch_rev_cmd(operation_name, sel_regions)
+
+      local regions = {}
+      local all_user_transients = {} -- These will be positions in *absolute sample positions*.
+
+      for region in sel_regions:iter() do
+
+        local user_transients, _ = differentiate_transients(region) -- Only need the first list (user_transients) returned...
+        local user_tm_set = {}
+
+        for _, transient in ipairs(user_transients) do
+          user_tm_set[transient] = true -- Store as a "set", not an "array"! -For more-efficient comparing soon...
+          all_user_transients[transient] = true
+        end
+
+        regions[#regions + 1] = {
+          region = region,
+          user_tm_set = user_tm_set
+        }
+
+      end
+
+      -- Apply/share the missing TMs:
+      for _, entry in ipairs(regions) do
+        for transient in pairs(all_user_transients) do
+          if not entry.user_tm_set[transient] then
+            entry.region:add_transient(transient)
+          end
+        end
+      end
+
+      -- Finalize the reversible command:
+      commit_rev_cmd(region_snapshots)
+
+    elseif man_tm_choice == "erase_tm" then
+
+      local operation_name = "Erase All Transient Markers"
+      local region_snapshots, _ = launch_rev_cmd(operation_name, sel_regions)
+
+      local clear_all_dialog = LuaDialog.Dialog("Delete all existing transient markers?", {
+        { type = "heading", title = "⚠ WARNING:"},
+        { type = "label", title = "You are about to clear (i.e. erase) ALL transient" },
+        { type = "label", title = "markers present on the selected region(s)." },
+        { type = "label", title = "" }, -- Spacer
+        { type = "label", title = "Hit \"Cancel\" to return to the previous window, or \"Okay\" to erase them." },
+        { type = "label", title = " " },
+        { type = "label", title = "You can always undo this operation using ctrl-z/cmd-z." },
+        }
+      )
+
+      local confirm_result = clear_all_dialog:run()
+
+      if confirm_result then
+      
+         -- Erase all transient markers:
+        for region in sel_regions:iter() do
+          region:clear_transients()
+        end
+
+      else
+
+        Session:abort_reversible_command() -- First, abort the reversible command...
+        goto show_man_tm_dialog
+
+      end
+
+      -- Finalize the reversible command:
+      commit_rev_cmd(region_snapshots)
 
     end
 
